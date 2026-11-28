@@ -4,13 +4,14 @@ Dates: 2026-11-27 (automated) and 2026-11-28 (by hand). Tester: Moiz. Feature: l
 
 ## Summary
 
-Three signed-in users can edit one building-block diagram together, live. Every check passed. One bug was found by the browser test and fixed before the change was committed.
+Three signed-in users can edit one building-block diagram together, live. Every check passed. One bug was found by the browser test and fixed before the change was committed. Three more fixes came from the pull request's review; see [Fixes after review](#fixes-after-review).
 
 | Check | Result |
 | --- | --- |
 | By hand, three users in three Chrome profiles, plus an outsider | 10 of 10 pass |
-| Browser scenarios, automated in Chrome | 23 of 23 pass, two runs in a row |
-| Frontend unit tests (Vitest) | 55 files, 436 of 436 pass (51 of them new, for live sync) |
+| Browser scenarios, automated in Chrome | 23 of 23 pass, two runs in a row, and again after the review fixes |
+| Review fixes, checked in Chrome | 7 of 7 pass |
+| Frontend unit tests (Vitest) | 56 files, 448 of 448 pass (63 of them for live sync), after the review fixes |
 | Type-check and lint | no errors (lint has 3 older warnings, none in the new code) |
 | Production build | passes |
 | B's own workflow test, in Chrome, with live sync on | pass |
@@ -91,8 +92,24 @@ Two causes, both about timing inside the browser:
 
 The fix keeps any local change that has not been sent yet when a redraw comes, part by part inside a block (name, place, size, each field). It also sends changes in the same step as the screen updates, and applies redraws at once, so the two can no longer fall out of step. New unit tests reproduce the race; the main one was checked to fail with the fix switched off. After the fix, the same browser checks passed twice in a row, and by hand.
 
+## Fixes after review
+
+Made on 2026-11-28, after the first review of the pull request. Each has a unit test and was also checked in Chrome with Test Users A and B.
+
+| Fix | What changed | Checked in Chrome |
+| --- | --- | --- |
+| "Saved" before the answer is known | While live, until the shared diagram's hash has been worked out, the editor uses its own check (the canvas against the last save it knows). It no longer shows "Saved" just because the live answer has not come yet. | Opening an unchanged diagram only ever showed "Saved"; never a wrong state on the way |
+| The removal toast's Undo | While live, Undo in the "Removed ..." toast adds back exactly the blocks and lines that removal took, if they are still missing. A line whose other block is gone now is skipped, and a block whose box is gone goes back on the canvas where it was. It is an ordinary edit, sent to everyone. Before, it undid the person's last change, which was not always the removal. Without live sync the toast works as before. | A removed a volume and its line, B renamed the network meanwhile, A pressed Undo: the volume and its line came back for both, and B's rename stayed |
+| Saves in the database's order | The "last saved" mark now carries the database's own time for the save, from A's answer to the save, never the browser's clock. A browser only replaces the mark with a later save. If two saves cross and an older mark lands on top, the browser with the newer save puts its mark back. | The mark's time equalled the database's update time; B's later save replaced A's; an older mark written over B's was put back, and both showed "Saved" |
+
+Two things found while making these fixes:
+
+- A's `PUT /diagram` answer has no `latest_update_at`. It carries the same value as `latestUpdateAt`, while A's `GET /diagram` calls it `latest_update_at`. The editor reads either name. With neither, it does not mark the save, and makes up no time.
+- A writes that time to the whole second. Two saves within the same second have the same time, so the second does not replace the first's mark. Everyone then sees "Unsaved changes" although the diagram is saved, until the next save. It never shows "Saved" for something that was not saved. Fixing it needs A to keep fractions of a second, which is a change to A.
+
 ## Known limits
 
+- Two saves within the same second: see [Fixes after review](#fixes-after-review).
 - If the service drops a user after they joined (for example their login ends mid-session), the editor carries on alone. Until the next save it can show "Unsaved changes" when nothing has changed, because of how network boxes are laid out on load.
 - A's diagram save does not keep a network box's size, so a saved diagram has none and the editor works sizes out again on load. In a live session the size is shared from the first change that touches the box. Keeping sizes in A's save is a small change to A, outside this work.
 - Live editing works on one machine only, at `http://localhost:3000`, because the service listens only on this machine and allows only that address.

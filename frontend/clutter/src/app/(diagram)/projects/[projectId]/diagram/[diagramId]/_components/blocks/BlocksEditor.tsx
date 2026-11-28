@@ -22,7 +22,9 @@ import { openAdminPorts, openToEveryoneWarning } from "@/lib/features/catalog/fi
 import { blockFields, blockTitle as titleOf, blockValuesErrors, defaultValues, paletteBlocks } from "@/lib/features/catalog/forms";
 import { useCatalog } from "@/lib/features/catalog/hooks";
 import { allLinkCards, linkCard, linkCheck, manifestsInPlay } from "@/lib/features/catalog/links";
+import { editorDirty, restoreRemoved } from "@/lib/features/collab/editorBridge";
 import LivePresence from "@/lib/features/collab/LivePresence";
+import { savedAtOf } from "@/lib/features/collab/saveOrder";
 import { useLiveDiagram } from "@/lib/features/collab/useLiveDiagram";
 import { useConnections } from "@/lib/features/connections/hooks";
 import { blockIssues, problemsByBlock, type BlockRef } from "@/lib/features/deployments/compatibility";
@@ -263,9 +265,9 @@ export default function BlocksEditor({ projectId, diagram }: { projectId: string
   const resize = usePreferencesStore((s) => s.setInspectorWidth);
 
   const doc = toBlocksDocument(nodes, edges);
-  // Live, the room's hash against its last save's; alone, the canvas against
-  // the last save here.
-  const dirty = live.live ? live.dirty === true : !same({ name, doc }, saved);
+  // Live, the room's hash against its last save's once known; otherwise the
+  // canvas against the last save here.
+  const dirty = editorDirty(live, !same({ name, doc }, saved));
   const status = saveStatus({ dirty, saving: saveM.isPending });
   const guard = useLeaveGuard(dirty);
   const selectedNodes = nodes.filter((n) => n.selected);
@@ -358,11 +360,19 @@ export default function BlocksEditor({ projectId, diagram }: { projectId: string
 
   // Every removal can be undone from its toast for a few seconds: Undo takes
   // the canvas back to before it, and the keys redo what came after.
-  const offerUndo = (before: CanvasState, gone: BlockNodeType[], lines: number) => {
+  // Live, Undo adds back what was removed (collab/editorBridge.ts) instead,
+  // as the snapshot would also undo everyone else's edits since.
+  const offerUndo = (before: CanvasState, gone: BlockNodeType[], lines: number, goneLines: string[] = []) => {
     const what = removalLabel(gone, lines, blockTitle);
     if (!what) return;
+    const bringBack = () => {
+      commit();
+      const back = restoreRemoved(canvasNow.current, before, gone.map((n) => n.id), goneLines);
+      setNodes(back.nodes);
+      setEdges(back.edges);
+    };
     toast(`Removed ${what}`, {
-      action: { label: "Undo", onClick: () => (liveRef.current.live ? liveRef.current.undo() : restore(undoTo(history.current, canvasNow.current, before))) },
+      action: { label: "Undo", onClick: () => (liveRef.current.live ? bringBack() : restore(undoTo(history.current, canvasNow.current, before))) },
     });
   };
 
@@ -504,7 +514,12 @@ export default function BlocksEditor({ projectId, diagram }: { projectId: string
     const removed = gone.filter((n) => !kept.has(n.id));
     const removedIds = new Set(removed.map((n) => n.id));
     const removedEdges = kept.size === 0 ? goneEdges : goneEdges.filter((e) => e.selected || removedIds.has(e.source) || removedIds.has(e.target));
-    offerUndo(commit(), removed, removedEdges.length);
+    offerUndo(
+      commit(),
+      removed,
+      removedEdges.length,
+      removedEdges.map((e) => e.id),
+    );
     if (kept.size === 0) return true;
     setNodes((cur) => detachFrom(cur, boxes));
     return { nodes: removed, edges: removedEdges };
@@ -560,14 +575,18 @@ export default function BlocksEditor({ projectId, diagram }: { projectId: string
     const document = toBlocksDocument(nodes, edges);
     // Live, the room first holds exactly what is saved, so its hash is the save's.
     const hash = live.live ? await live.beforeSave({ name: trimmed, document }) : null;
+    let stored: Diagram;
     try {
-      await saveM.mutateAsync({ projectId, diagramId: diagram.id, name: trimmed, document });
+      stored = await saveM.mutateAsync({ projectId, diagramId: diagram.id, name: trimmed, document });
     } catch {
       return false;
     }
     setName(trimmed);
     setSaved({ name: trimmed, doc: document });
-    if (hash) live.afterSave(hash);
+    // Marked with the database's time for this save, never this browser's
+    // clock; with no time in A's answer, the room is not marked.
+    const at = savedAtOf(stored);
+    if (hash && at) live.afterSave(hash, at);
     invalidateChecks();
     return true;
   };

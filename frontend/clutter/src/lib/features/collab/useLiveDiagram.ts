@@ -26,6 +26,7 @@ import { fromBlocksDocument, toBlocksDocument, type BlockEdge, type BlockNode } 
 import { closeAction, collabUrl, FIRST_SYNC_MS, NO_FIRST_SYNC, type LiveState } from "./connection";
 import { mergeEdges, mergeName, mergeNodes } from "./mirror";
 import { localPresence, peersFrom, type Peer } from "./presence";
+import { laterSave } from "./saveOrder";
 import { EDGES, META, NODES, readSavedMark, readShared, savedHash, type SavedMark } from "./sharedDoc";
 import { applyChanges, LOCAL, writeWhole, type Diagram } from "./writeDoc";
 
@@ -62,9 +63,10 @@ export type LiveDiagram = {
   // Ends the current undo step, so the next edit is a step of its own.
   stopCapturing: () => void;
   // A save: beforeSave writes the diagram into the room and returns its
-  // hash; afterSave marks the room saved with that hash.
+  // hash; afterSave marks the room saved with that hash and the database's
+  // time for the save (saveOrder.ts), unless a later save is already marked.
   beforeSave: (target: Diagram) => Promise<string | null>;
-  afterSave: (hash: string) => void;
+  afterSave: (hash: string, at: string) => void;
 };
 
 // The signed-in user: undefined while still loading, null when signed out.
@@ -90,6 +92,9 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
   // What this browser last read from or wrote to the room, in saved form:
   // the "before" of the next local change.
   const base = useRef<Diagram | null>(null);
+  // This browser's last save, so that if another browser's older save is
+  // marked over it (two saves crossing), this one puts the newer mark back.
+  const ownSave = useRef<SavedMark | null>(null);
   const lastWrite = useRef(0);
   const dragTimer = useRef<number | null>(null);
 
@@ -164,9 +169,17 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
     };
     const track = async (shared: Diagram) => {
       const mine = ++seq;
-      const mark = readSavedMark(ydoc);
       const current = await savedHash(shared.name, shared.document);
       if (stopped || mine !== seq) return;
+      // Two saves crossed and an older one was marked over this browser's
+      // newer save: put the newer mark back. The browser with the older save
+      // never does this, so the room settles on the latest save.
+      const own = ownSave.current;
+      const marked = readSavedMark(ydoc);
+      if (own?.at && marked?.hash !== own.hash && laterSave(marked, own.at)) {
+        ydoc.transact(() => ydoc.getMap(META).set("saved", own), SAVING);
+      }
+      const mark = readSavedMark(ydoc);
       setHashes({ current, saved: mark });
       if (mark && mark.hash === current) setSavedDiagram(shared);
     };
@@ -226,6 +239,7 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
       ydoc.off("update", onUpdate);
       room.current = null;
       base.current = null;
+      ownSave.current = null;
       undo.destroy();
       provider.destroy();
       ydoc.destroy();
@@ -274,10 +288,13 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
     [flush],
   );
   const afterSave = useCallback(
-    (hash: string) => {
+    (hash: string, at: string) => {
       const r = room.current;
       if (!r || !userId) return;
-      r.ydoc.transact(() => r.ydoc.getMap(META).set("saved", { hash, by: userId, at: new Date().toISOString() }), SAVING);
+      const mark: SavedMark = { hash, by: userId, at };
+      ownSave.current = mark;
+      if (!laterSave(readSavedMark(r.ydoc), at)) return;
+      r.ydoc.transact(() => r.ydoc.getMap(META).set("saved", mark), SAVING);
     },
     [userId],
   );
