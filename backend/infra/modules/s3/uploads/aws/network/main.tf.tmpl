@@ -46,6 +46,13 @@ resource "aws_internet_gateway" "{{.ResourceName}}_igw" {
   tags = {
     Name = "{{.NetworkName}}-igw"
   }
+
+  # Replaced with its VPC (a new address range makes a new one). Terraform
+  # would move the gateway in place, after the old VPC is deleted, but AWS
+  # refuses to delete a VPC that still has its gateway.
+  lifecycle {
+    replace_triggered_by = [aws_vpc.{{.ResourceName}}.id]
+  }
 }
 
 resource "aws_route_table" "{{.ResourceName}}_rt" {

@@ -159,6 +159,7 @@ func TestRendersEveryTemplateFromDisk(t *testing.T) {
 		`associate_public_ip_address = true`,
 		// A public VM gives its network an internet gateway.
 		`resource "aws_internet_gateway" "` + p + `_net1_igw"`,
+		"replace_triggered_by = [aws_vpc." + p + "_net1.id]", // the gateway goes before its VPC
 		// The firewall is in the VMs' network, with the parsed rules.
 		`vpc_id      = aws_vpc.` + p + `_net1.id`,
 		`from_port         = 1000`,

@@ -75,6 +75,17 @@ Start with what it is: "Think of an online orders app. People visit the website,
 
 **How the clouds talk.** One line crosses clouds: **web** to **files**. Clutter makes a key on AWS that can only read that bucket, puts it on the OpenStack server, and deletes it on Destroy. **orders-api**, **orders** and **orders-table** talk only inside AWS. **web** and **db** talk inside the OpenStack network. Be exact if asked: the sample page does not show a file from the bucket, and the website does not call the API. Show the crossing in the card's key line and in `cross.tf`.
 
+**If someone asks how blocks connect in general:** "Blocks talk only where you draw a line. Inside one cloud, Clutter wires it with that cloud's own network and permissions. Across clouds, it hands over the one thing needed: an address, or a key that can only read."
+
+| Line | On one cloud | Across two clouds |
+| --- | --- | --- |
+| VM to VM | gets its private address | gets its public address, so the target must be public |
+| VM to bucket or table | may read it (on AWS, through the server's own role) | gets a key that can only read it, made for that line and deleted on Destroy |
+| VM to network, volume to VM, firewall to VM | yes | no: both sit on one cloud |
+| API to function, function to bucket or table | yes, on AWS | no: both sit on one cloud |
+
+**Before and now.** System A, the capstone, builds a diagram on AWS only, as one deployment. Now one diagram can have a deployment on each linked cloud, separate copies that share nothing, or one deployment over two clouds, joined by the lines that can cross. Up to two runs go at the same time, and a third waits.
+
 ### Which template to show
 
 | Template | Shows | Use it for |
@@ -140,6 +151,7 @@ Do not say the possibilities are endless. Say: "Eight blocks, combined as you ne
 
 | Problem | Do |
 | --- | --- |
+| A server's size goes down on VEXXHOST | OpenStack refuses a smaller disk, and the card says so. Destroy, change the size, and deploy again. On AWS, scaling down works. |
 | A deploy takes long | Keep talking through steps 6:45 and 9:00 on another diagram; come back. |
 | The website does not open | Open it from the card, not from an old tab: a resized server on AWS gets a new address. On DevStack, run `npm run devstack -- route` again after this machine restarts. |
 | A real cloud refuses something | The card leads with the cloud's reason and a line of advice. Show it: it is part of the product. Then **Destroy**. |

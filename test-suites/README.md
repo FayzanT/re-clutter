@@ -46,5 +46,5 @@ Patrii publishes no customer API, OpenStack endpoint or Terraform provider (`doc
 
 ## Results
 
-- Latest results: `docs/reports/2026-11-20-real-cloud-verification.pdf`, which includes a run of every suite.
+- Latest results: `docs/reports/2026-11-30-full-product-test.pdf`, which includes a run of every suite.
 - What each suite's result means: `docs/reports/2026-11-18-test-plan-results.pdf`.
