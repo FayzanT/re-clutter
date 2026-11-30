@@ -20,6 +20,7 @@ Traps:
 - **Dark is the default theme, and some scopes are fixed.** Sign-in and onboarding are always light (`(auth)/layout.tsx`) and the sidebar always dark; look at a changed screen in light and dark.
 - **A's editor stays unedited inside `ThemeScope theme="a-editor"`.** `EditorSwitch` wraps it; change the wrapper or the `.a-editor` tokens, never A's editor files (ADR-006). A's buttons are the shared `Button`, so a change to it reaches A's editor too (its Terraform preview's buttons already take the shared 32 px height and outline style); scope such a change out of `.a-editor`.
 - **Browser-only memory goes in the preferences store.** `lib/features/preferences/uiStore.ts` owns the onboarding answers and per-team UI memory under one key; add a field there, never a new `localStorage` key.
+- **Radix packages move together.** Its page lock lives in module state, so two copies of `react-dismissable-layer` leave the page unclickable after a dialog opened from a menu (`src/lib/radixCopies.test.ts`). Update every `@radix-ui/*` package at once.
 - **There is one connection flow.** Every "connect a cloud" opens `ConnectCloudSheet` (the empty Connections page shows `ConnectCloudFlow` inline); never build a second form or link to the old AWS account page, which only redirects.
 - **Cloud logos render only through `CloudLogo`.** Its `SHOW_OFFICIAL_CLOUD_LOGOS` switches every place back to neutral tiles (ADR-022, revised); a logo drawn any other way escapes that switch.
 

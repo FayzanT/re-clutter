@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { builtBlocks, leadLines, parseResults, readableLog, resultRows, sampleNote, servesWeb, simulatedNote } from "./results";
+import { builtBlocks, changingNote, httpNote, leadLines, parseResults, readableLog, resultRows, sampleNote, servesWeb, simulatedNote } from "./results";
 
 const log = [
   "Run r1: apply on deployment d1.",
@@ -145,6 +145,38 @@ describe("leadLines", () => {
 
   it("does not lead with an address that is not a web address", () => {
     expect(leadLines(new Map([["api", [{ name: "url", value: "javascript:alert(1)" }]]]), blocks, new Set())).toEqual([]);
+  });
+});
+
+describe("changingNote", () => {
+  it("says what a queued or running apply or destroy does to the addresses", () => {
+    for (const status of ["queued", "running"]) {
+      expect(changingNote({ action: "apply", status })).toMatch(/^Being updated/);
+      expect(changingNote({ action: "destroy", status })).toBe("Being removed.");
+    }
+  });
+
+  it("says nothing for a plan, a finished run or no run", () => {
+    expect(changingNote({ action: "plan", status: "running" })).toBeNull();
+    for (const status of ["completed", "failed"]) expect(changingNote({ action: "destroy", status })).toBeNull();
+    expect(changingNote(null)).toBeNull();
+  });
+});
+
+describe("httpNote", () => {
+  const website = (url: string) => ({ kind: "website" as const, id: "w", label: "Your website", url });
+
+  it("warns under a website at a public address", () => {
+    for (const ip of ["203.0.113.9", "172.32.0.1", "11.0.0.1"]) expect(httpNote(website(`http://${ip}`))).toMatch(/Choose Continue to site/);
+  });
+
+  it("says nothing for a private address, which browsers open without asking", () => {
+    for (const ip of ["172.24.4.247", "10.0.0.5", "192.168.64.2", "127.0.0.1", "169.254.1.1"]) expect(httpNote(website(`http://${ip}`))).toBeNull();
+  });
+
+  it("says nothing for an API or a server", () => {
+    expect(httpNote({ kind: "api", id: "a", label: "Your API", url: "https://x.example.com/v1" })).toBeNull();
+    expect(httpNote({ kind: "server", id: "s", label: "Your server", address: "203.0.113.9" })).toBeNull();
   });
 });
 

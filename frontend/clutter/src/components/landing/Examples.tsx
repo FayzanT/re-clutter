@@ -36,7 +36,7 @@ export function Examples() {
                   <LevelBadge level={e.level} />
                 </div>
                 <p className="text-muted-foreground flex-1 leading-relaxed">{e.description}</p>
-                <ExampleClouds clouds={e.clouds} split={e.split} />
+                <ExampleClouds example={e} />
               </div>
             </li>
           ))}

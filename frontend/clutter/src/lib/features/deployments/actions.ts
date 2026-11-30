@@ -105,11 +105,21 @@ export function addDeploymentChoice(connections: Connection[], usedConnectionIds
   return { state: usable.length === 0 ? "none_working" : "pick", usable, broken };
 }
 
+// How many deployments build on each connection, by its id.
+export type ConnectionUses = ReadonlyMap<string, number>;
+
+// mostUsed is the connection most deployments build on; the first of equals.
+export function mostUsed(connections: Connection[], uses: ConnectionUses): Connection | undefined {
+  const of = (c: Connection) => uses.get(c.id) ?? 0;
+  return connections.reduce<Connection | undefined>((best, c) => (best && of(best) >= of(c) ? best : c), undefined);
+}
+
 // startingConnection is the connection "Add deployment" opens on: one of
-// the example's first cloud for a split example (preferredConnector), else
+// the example's first cloud for a split example (preferredConnector), of
+// several the one the project's deployments use most, else
 // the only usable one when there is exactly one, else none (the person picks).
-export function startingConnection(usable: Connection[], preferredConnector: string | null = null): string {
-  const preferred = preferredConnector ? usable.find((c) => c.connector === preferredConnector) : undefined;
+export function startingConnection(usable: Connection[], preferredConnector: string | null, uses: ConnectionUses): string {
+  const preferred = preferredConnector ? mostUsed(usable.filter((c) => c.connector === preferredConnector), uses) : undefined;
   if (preferred) return preferred.id;
   return usable.length === 1 ? usable[0].id : "";
 }

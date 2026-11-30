@@ -23,6 +23,22 @@ export function deployLine(
   return blocksLine("Builds", "Nothing to build.", primary, placements, blocks, exclusions, titleOf);
 }
 
+// updateLine is the update confirmation's line. An update keeps what is
+// built, so it names what the deployment holds afterwards, not what it builds:
+// "Updates this deployment to 1 server and 1 network on lab. Only what changed
+// since the last deploy is updated."
+export function updateLine(
+  primary: { id: string; name: string },
+  placements: Placement[] | null | undefined,
+  blocks: BlockRef[],
+  exclusions: string[],
+  titleOf: (kind: string) => string,
+): string {
+  const none = "Nothing to build.";
+  const line = blocksLine("Updates this deployment to", none, primary, placements, blocks, exclusions, titleOf);
+  return line === none ? line : `${line} Only what changed since the last deploy is updated.`;
+}
+
 // destroyLine is the destroy confirmation's list, worded as deployLine's:
 // "Destroys 1 server and 1 network on lab." It counts what the last
 // successful apply built (its log's "Built:" lines), never a block added to

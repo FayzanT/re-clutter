@@ -204,8 +204,10 @@ type flavor struct {
 }
 
 // flavorChoices lists the flavors for the three flavor settings, smallest
-// first, labelled with their size, with a suggestion for each flavor setting
-// whose default the cloud lacks.
+// first and those without a disk last, labelled with their size, with a
+// suggestion for each flavor setting whose default the cloud lacks. A flavor
+// without a disk is labelled, not left out: Nova refuses it for a server that
+// boots from an image unless the cloud's policy allows it, and some do.
 func (c *Connector) flavorChoices(ctx context.Context, base, token string) (connectors.Options, error) {
 	var resp struct {
 		Flavors []flavor `json:"flavors"`
@@ -216,6 +218,9 @@ func (c *Connector) flavorChoices(ctx context.Context, base, token string) (conn
 	fl := resp.Flavors
 	sort.SliceStable(fl, func(i, j int) bool {
 		a, b := fl[i], fl[j]
+		if (a.Disk > 0) != (b.Disk > 0) {
+			return a.Disk > 0
+		}
 		if a.VCPUs != b.VCPUs {
 			return a.VCPUs < b.VCPUs
 		}
@@ -240,8 +245,12 @@ func (c *Connector) flavorChoices(ctx context.Context, base, token string) (conn
 		if f.VCPUs == 1 {
 			cpus = "vCPU"
 		}
+		disk := fmt.Sprintf("%d GB disk", f.Disk)
+		if f.Disk == 0 {
+			disk = "no disk: servers may not start"
+		}
 		choices = append(choices, connectors.Choice{Value: f.Name,
-			Label: fmt.Sprintf("%s (%d %s, %s RAM, %d GB disk)", f.Name, f.VCPUs, cpus, memory(f.RAM), f.Disk)})
+			Label: fmt.Sprintf("%s (%d %s, %s RAM, %s)", f.Name, f.VCPUs, cpus, memory(f.RAM), disk)})
 	}
 	out := connectors.Options{Settings: map[string][]connectors.Choice{}, Suggested: suggestFlavors(kept)}
 	for _, s := range []connectors.FieldSpec{settingFlavorSmall, settingFlavorMedium, settingFlavorLarge} {

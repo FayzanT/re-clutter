@@ -86,14 +86,15 @@ describe("addDeploymentChoice", () => {
 
 describe("startingConnection", () => {
   it("picks the only free connection, and none among several", () => {
-    expect(startingConnection([conn("a")])).toBe("a");
-    expect(startingConnection([conn("a"), conn("c")])).toBe("");
-    expect(startingConnection([])).toBe("");
+    expect(startingConnection([conn("a")], null, new Map())).toBe("a");
+    expect(startingConnection([conn("a"), conn("c")], null, new Map([["c", 3]]))).toBe("");
+    expect(startingConnection([], null, new Map())).toBe("");
   });
 
   it("prefers a connection of a split example's first cloud", () => {
     const os = { ...conn("o"), connector: "general-openstack" };
-    expect(startingConnection([conn("a"), os], "general-openstack")).toBe("o");
-    expect(startingConnection([conn("a")], "general-openstack")).toBe("a");
+    expect(startingConnection([conn("a"), os], "general-openstack", new Map())).toBe("o");
+    expect(startingConnection([conn("a"), os, { ...os, id: "o2" }], "general-openstack", new Map([["a", 9], ["o2", 1]]))).toBe("o2");
+    expect(startingConnection([conn("a")], "general-openstack", new Map())).toBe("a");
   });
 });

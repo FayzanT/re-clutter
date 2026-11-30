@@ -86,6 +86,28 @@ func TestOptionsSuggestForAPublicCloud(t *testing.T) {
 	}
 }
 
+// TestFlavorsWithoutADiskComeLast: still offered, since some clouds allow
+// them, but last and labelled.
+func TestFlavorsWithoutADiskComeLast(t *testing.T) {
+	o := newOSCloud(t)
+	o.flavors, o.images, o.networks = vexxhostFlavors, vexxhostImages, vexxhostNetworks
+	got, err := newConnector(nil, AllowPrivateTargets()).Options(context.Background(), conn(o, goodSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, setting := range []string{"flavor_small", "flavor_medium", "flavor_large"} {
+		choices := got.Settings[setting]
+		want := []string{"v3-starter-1", "v3-standard-1", "v1-standard-1", "v3-starter-2", "v1-standard-2", "v1-standard-4",
+			"v2-highcpu-1", "v2-standard-1", "v2-highcpu-2", "v2-highcpu-4"}
+		if v := values(choices); !slices.Equal(v, want) {
+			t.Fatalf("%s lists %v, want %v", setting, v, want)
+		}
+		if l := choices[6].Label; l != "v2-highcpu-1 (1 vCPU, 1 GB RAM, no disk: servers may not start)" {
+			t.Errorf("%s: label %q", setting, l)
+		}
+	}
+}
+
 func TestOptionsSuggestionsAreCachedAsCopies(t *testing.T) {
 	o := newOSCloud(t)
 	o.flavors, o.images, o.networks = vexxhostFlavors, vexxhostImages, vexxhostNetworks

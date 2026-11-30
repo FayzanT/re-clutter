@@ -20,10 +20,10 @@ const (
 	// says the function still runs Clutter's sample code, which answers every
 	// request, because no code was uploaded for it.
 	ResultCode = "code"
-	// ResultSimulated says a VM was built on a cloud emulator (LocalStack): it
-	// has addresses but never boots, so nothing on it can be opened. Its one
+	// ResultSimulated says a VM was built on a stand-in for a cloud (LocalStack,
+	// or the mock): it has addresses but never boots, so nothing on it can be opened. Its one
 	// value is ResultSimulatedEmulator. A connector gives it only when it
-	// knows its cloud is an emulator.
+	// knows its cloud is a stand-in.
 	ResultSimulated = "simulated"
 )
 

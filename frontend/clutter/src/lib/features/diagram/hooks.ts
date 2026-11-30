@@ -1,8 +1,7 @@
 // lib/features/diagram/hooks.ts
 
-import { projectKeys } from "@/lib/features/projects/keys";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { DiagramSummary, Project } from "../projects/types";
+import { patchProjectDiagrams } from "../projects/diagramCache";
 import { diagramApi } from "./api";
 import { emptyBlocksDocument, isBlocksDocument, type BlocksDocument } from "./blocksDocument";
 import { hasDrawnDiagram } from "./drawn";
@@ -114,17 +113,10 @@ export const useCreateDiagram = (token?: string | null) => {
         throw err;
       }
     },
+    // Last, where A lists a new diagram. A list not loaded yet stays unloaded.
     onSuccess: (created, vars) => {
-      qc.setQueryData<Diagram[]>(diagramKeys.list(created.projectId), (prev) => [created, ...(prev ?? [])]);
-      qc.setQueryData<Project>(projectKeys.detail(vars.organizationId, created.projectId), (prev) => {
-        if (!prev) return prev;
-        const nextSummary: DiagramSummary = { id: created.id, name: created.name };
-        const filtered = (prev.diagrams ?? []).filter((d) => d.id !== created.id);
-        return {
-          ...prev,
-          diagrams: [nextSummary, ...filtered],
-        };
-      });
+      qc.setQueryData<Diagram[]>(diagramKeys.list(vars.projectId), (prev) => prev && [...prev.filter((d) => d.id !== created.id), created]);
+      patchProjectDiagrams(qc, vars.projectId, (prev) => [...prev.filter((d) => d.id !== created.id), { id: created.id, name: created.name }]);
     },
   });
 };
@@ -156,6 +148,7 @@ export const useUpdateDiagramData = (token?: string | null) => {
         if (!prev) return prev;
         return prev.map((d) => (d.id === updated.id ? updated : d));
       });
+      patchProjectDiagrams(qc, vars.projectId, (prev) => prev.map((d) => (d.id === updated.id ? { ...d, name: updated.name } : d)));
     },
   });
 };
@@ -178,6 +171,7 @@ export const useSaveBlocksDiagram = (token?: string | null) => {
       qc.setQueryData<Diagram[]>(diagramKeys.list(vars.projectId), (prev) =>
         prev ? prev.map((d) => (d.id === updated.id ? updated : d)) : prev,
       );
+      patchProjectDiagrams(qc, vars.projectId, (prev) => prev.map((d) => (d.id === updated.id ? { ...d, name: updated.name } : d)));
     },
   });
 };
@@ -207,13 +201,7 @@ export const useDeleteDiagram = (token?: string | null) => {
         if (!prev) return prev;
         return prev.filter((d) => d.id !== vars.diagramId);
       });
-      qc.setQueryData<Project>(projectKeys.detail(vars.organizationId, vars.projectId), (prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          diagrams: (prev.diagrams ?? []).filter((d) => d.id !== vars.diagramId),
-        };
-      });
+      patchProjectDiagrams(qc, vars.projectId, (prev) => prev.filter((d) => d.id !== vars.diagramId));
     },
   });
 };

@@ -106,8 +106,8 @@ export function diagramNotDeployed(item: Pick<DeploymentListItem, "status" | "la
 }
 
 // changesNotDeployed reports whether the saved diagram, or the deployment's
-// own settings, left-out blocks or placements, changed since its last
-// successful apply, while it still holds what that apply built. An apply from
+// own settings, left-out blocks, placements or uploaded function code, changed
+// since its last successful apply, while it still holds what that apply built. An apply from
 // before B recorded config_version counts as 0, where every deployment's
 // count started, so a change saved since still shows.
 export function changesNotDeployed(item: Pick<DeploymentListItem, "status" | "last_apply" | "diagram_version" | "config_version">): boolean {

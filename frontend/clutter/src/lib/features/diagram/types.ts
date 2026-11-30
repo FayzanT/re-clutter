@@ -26,10 +26,10 @@ export type DiagramUiLayout = {
   edges: DiagramEdge[];
 };
 
+// A's diagram routes do not answer the project's id: use the one asked with.
 export type DiagramApiItem = {
   id: string;
   name: string;
-  projectId: string;
   data: DiagramUiLayout;
   createdBy?: string;
   createdAt?: string;

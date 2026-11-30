@@ -913,6 +913,7 @@ export default function BlocksEditor({ projectId, diagram }: { projectId: string
                   token={token}
                   organizationId={orgId}
                   organizationError={orgError}
+                  projectId={projectId}
                   diagramId={diagram.id}
                   catalog={catalog}
                   savedBlocks={savedBlocks}

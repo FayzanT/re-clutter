@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,6 +96,20 @@ func TestFittingKeepsOnlyOfferedClouds(t *testing.T) {
 	if _, ok := got["hybrid"]; ok {
 		t.Fatal("a split example is offered without every one of its clouds")
 	}
+	shared := func(list []examples.Example) []string {
+		for _, e := range list {
+			if e.ID == "full-app" {
+				return e.SharedWith
+			}
+		}
+		return nil
+	}
+	if s := shared(onlyAWS); len(s) != 0 {
+		t.Fatalf("with AWS alone, full-app is shared with %v", s)
+	}
+	if s := shared(examples.Fitting(list, func(string) bool { return true })); !slices.Equal(s, []string{generalopenstack.ID}) {
+		t.Fatalf("with every cloud, full-app is shared with %v", s)
+	}
 	if none := examples.Fitting(list, func(string) bool { return false }); len(none) != 0 {
 		t.Fatalf("with no cloud: %d examples", len(none))
 	}
@@ -165,6 +180,13 @@ func rendered(t *testing.T, reg *connectors.Registry, e examples.Example) []targ
 		}
 		clouds = append(clouds, cl)
 	}
+	return splitRendered(t, e, g, clouds)
+}
+
+// splitRendered is what one deployment of an example over clouds renders.
+func splitRendered(t *testing.T, e examples.Example, g connectors.Graph, clouds []split.Cloud) []target {
+	t.Helper()
+	ctx := context.Background()
 	plan := split.Build(g, uuid.NewString(), nil, clouds)
 	if len(plan.Problems) > 0 {
 		t.Fatalf("%s does not split: %+v", e.ID, plan.Problems)
@@ -195,6 +217,51 @@ func TestEveryExamplePassesEveryCloudItNames(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSharedWithIsWhatTheConnectorsCanDo: an example is shared with exactly
+// the clouds that build some of its blocks but not all of them, and such a
+// deployment (that cloud first, the rest on the example's own) passes every
+// check and renders.
+func TestSharedWithIsWhatTheConnectorsCanDo(t *testing.T) {
+	reg := registry(t)
+	for _, e := range all(t) {
+		if e.Split() {
+			continue
+		}
+		g, err := e.Graph()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id := range regions {
+			if slices.Contains(e.Clouds, id) {
+				continue
+			}
+			c, _ := reg.Get(id)
+			var rest []string
+			for blockID, b := range g.Blocks {
+				if spec, ok := c.Manifest().Block(b.Kind); !ok || spec.Treatment == connectors.TreatmentRemoved {
+					rest = append(rest, blockID)
+				}
+			}
+			some := len(rest) < len(g.Blocks)
+			if listed := slices.Contains(e.SharedWith, id); listed != some {
+				t.Errorf("%s: shared with %s = %v, but %s builds %d of its %d blocks", e.ID, id, listed, id, len(g.Blocks)-len(rest), len(g.Blocks))
+			}
+			if !some {
+				continue
+			}
+			own, _ := reg.Get(e.Clouds[0])
+			slices.Sort(rest)
+			parts := splitRendered(t, e, g, []split.Cloud{
+				{ConnectionID: uuid.NewString(), Name: id, Connector: c, Region: regions[id], Primary: true},
+				{ConnectionID: uuid.NewString(), Name: e.Clouds[0], Connector: own, Region: regions[e.Clouds[0]], Nodes: rest},
+			})
+			if len(parts) != 2 {
+				t.Errorf("%s shared with %s renders %d parts, want 2", e.ID, id, len(parts))
+			}
+		}
 	}
 }
 

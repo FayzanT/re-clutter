@@ -6,9 +6,9 @@
 // answers.
 
 // Relative imports: Vitest runs this file without the "@/" alias.
-import { joinAnd } from "../../text";
+import { joinAnd, joinOr } from "../../text";
 import type { Connection } from "../connections/types";
-import { RUN_STATUS_LABEL } from "./actions";
+import { mostUsed, RUN_STATUS_LABEL, type ConnectionUses } from "./actions";
 import type { BlockRef } from "./compatibility";
 import { COST_NOTE, type CloudReport, type Compatibility, type PartProgress, type Placement, type PlacementInput, type Problem } from "./types";
 
@@ -103,20 +103,64 @@ export function needsTwoClouds(placements: Placement[] | null | undefined, unsup
 // A connection that can run a block its deployment's own cloud cannot.
 export type PlacementSuggestion = { block: BlockRef; connection: Connection };
 
+// placementOptions are the other working connections whose cloud can build a
+// block, in the connections' order: what the person may choose from.
+export function placementOptions(
+  block: BlockRef,
+  primaryConnectionId: string,
+  connections: Connection[],
+  offers: (connector: string, kind: string) => boolean,
+): Connection[] {
+  return connections.filter((c) => c.id !== primaryConnectionId && c.status === "working" && offers(c.connector, block.kind));
+}
+
+// connectionUses counts the deployments that build on each connection, as
+// their own or for a block placed there.
+export function connectionUses(deployments: { connection_id: string; placements?: Placement[] | null }[]): ConnectionUses {
+  const out = new Map<string, number>();
+  for (const d of deployments) {
+    for (const id of new Set([d.connection_id, ...usedPlacements(d.placements).map((p) => p.connection_id)])) out.set(id, (out.get(id) ?? 0) + 1);
+  }
+  return out;
+}
+
 // placementSuggestions pairs each block the deployment's own cloud cannot
-// build with the first other working connection whose cloud can, so the
-// panel offers "Run files on Local AWS" before "Leave it out".
+// build with another working connection whose cloud can, so the panel offers
+// "Run files on Local AWS" before "Leave it out". Of several, it is the one
+// the project's deployments use most, else the first.
 export function placementSuggestions(
   unsupported: BlockRef[],
   primaryConnectionId: string,
   connections: Connection[],
   offers: (connector: string, kind: string) => boolean,
+  uses: ConnectionUses,
 ): PlacementSuggestion[] {
-  const others = connections.filter((c) => c.id !== primaryConnectionId && c.status === "working");
   return unsupported.flatMap((block) => {
-    const connection = others.find((c) => offers(c.connector, block.kind));
+    const connection = mostUsed(placementOptions(block, primaryConnectionId, connections, offers), uses);
     return connection ? [{ block, connection }] : [];
   });
+}
+
+// combineHint says how one deployment builds on two clouds, in the team's own
+// connections: start on one whose cloud cannot build every block, or, when
+// each of them can, move blocks after adding. null when no second cloud could
+// run any of the blocks. free are the connections the new deployment may
+// start on.
+export function combineHint(
+  blocks: BlockRef[],
+  free: Connection[],
+  connections: Connection[],
+  offers: (connector: string, kind: string) => boolean,
+): string | null {
+  const canRun = (c: Connection) => blocks.some((b) => offers(c.connector, b.kind));
+  const clouds = new Set(connections.filter((c) => c.status === "working" && canRun(c)).map((c) => c.connector));
+  if (clouds.size < 2) return null;
+  const starts = free.filter(
+    (c) => canRun(c) && blocks.some((b) => !offers(c.connector, b.kind) && placementOptions(b, c.id, connections, offers).length > 0),
+  );
+  return starts.length > 0
+    ? `To build on two clouds together, choose ${joinOr(starts.map((c) => c.name))} first, then where the other blocks run.`
+    : "To build on two clouds together, add one deployment, then open Where each block runs on its card.";
 }
 
 // An example's own split (examples.Example's clouds and placements): the
@@ -148,22 +192,24 @@ export function exampleSplitFor(examples: ExampleLike[], blocks: BlockRef[]): Ex
 }
 
 // examplePresets is where a new deployment of a split example's diagram puts
-// each placed block: on the first other working connection of that block's
-// cloud that can build it. Nothing is preset unless the deployment's own
-// connection is on the example's first cloud.
+// each placed block: on another working connection of that block's cloud that
+// can build it, of several the one the project's deployments use most.
+// Nothing is preset unless the deployment's own connection is on the
+// example's first cloud.
 export function examplePresets(
   split: ExampleSplit | null,
   primary: Connection,
   connections: Connection[],
   offers: (connector: string, kind: string) => boolean,
   blocks: BlockRef[],
+  uses: ConnectionUses,
 ): Map<string, Connection> {
   const out = new Map<string, Connection>();
   if (!split || primary.connector !== split.primary) return out;
   for (const b of blocks) {
     const cloud = split.placed.get(b.id);
     if (!cloud) continue;
-    const there = connections.find((c) => c.id !== primary.id && c.status === "working" && c.connector === cloud && offers(c.connector, b.kind));
+    const there = mostUsed(placementOptions(b, primary.id, connections, offers).filter((c) => c.connector === cloud), uses);
     if (there) out.set(b.id, there);
   }
   return out;

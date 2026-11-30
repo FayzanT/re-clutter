@@ -72,6 +72,24 @@ func lockCodeNode(ctx context.Context, tx pgx.Tx, diagramID, nodeID string) erro
 	return err
 }
 
+// codeChanged adds one to the config_version of each of the diagram's
+// deployments that builds the node, so a live one shows the new code as not
+// deployed yet. The rows are locked in id order, so two changes at once cannot
+// wait on each other.
+func codeChanged(ctx context.Context, tx pgx.Tx, orgID, diagramID, nodeID string) error {
+	_, err := tx.Exec(ctx, `
+		WITH changed AS (
+			SELECT d.id FROM deployments d
+			JOIN diagrams g ON g.id = d.diagram_id
+			JOIN projects p ON p.id = g.project_id
+			WHERE d.diagram_id = $2 AND p.organization_id = $1 AND NOT ($3 = ANY (d.exclusions))
+			ORDER BY d.id FOR NO KEY UPDATE OF d
+		)
+		UPDATE deployments d SET config_version = d.config_version + 1 FROM changed WHERE d.id = changed.id`,
+		orgID, diagramID, nodeID)
+	return err
+}
+
 // The code objects and their rows stay consistent through the node's lock:
 // PutFunctionCode calls ensure, which makes sure c's object is in the code
 // store, under the lock and before the row commits, and
@@ -85,7 +103,9 @@ func lockCodeNode(ctx context.Context, tx pgx.Tx, diagramID, nodeID string) erro
 // and returns the object key it replaced ("" when there was none, or when it
 // is c's own key). The insert proves the diagram belongs to the
 // organization: it returns ErrNotFound otherwise, without calling ensure.
-// An error from ensure is returned as it is, and nothing is recorded.
+// An error from ensure is returned as it is, and nothing is recorded. New
+// content (a new key) counts as a change of the diagram's deployments
+// (codeChanged); the same zip again does not.
 func (s *Store) PutFunctionCode(ctx context.Context, c FunctionCode, ensure func(context.Context) error) (FunctionCode, string, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -125,6 +145,11 @@ func (s *Store) PutFunctionCode(ctx context.Context, c FunctionCode, ensure func
 	}
 	if err := ensure(ctx); err != nil {
 		return FunctionCode{}, "", err
+	}
+	if previous != out.ObjectKey {
+		if err := codeChanged(ctx, tx, c.OrganizationID, c.DiagramID, c.NodeID); err != nil {
+			return FunctionCode{}, "", err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return FunctionCode{}, "", err
@@ -184,9 +209,15 @@ func (s *Store) UnreferencedCode(ctx context.Context, keys []string) ([]string, 
 // DeleteFunctionCode removes a node's code record from one of an
 // organization's diagrams and returns it, so the caller can delete the
 // object with DeleteUnreferencedCode. It returns ErrNotFound when there is
-// none.
+// none. It counts as a change of the diagram's deployments (codeChanged), since
+// the function goes back to the sample code.
 func (s *Store) DeleteFunctionCode(ctx context.Context, orgID, diagramID, nodeID string) (FunctionCode, error) {
-	return scanFunctionCode(s.Pool.QueryRow(ctx, `
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return FunctionCode{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
+	gone, err := scanFunctionCode(tx.QueryRow(ctx, `
 		WITH gone AS (
 			DELETE FROM function_code d
 			USING diagrams g, projects p
@@ -195,4 +226,14 @@ func (s *Store) DeleteFunctionCode(ctx context.Context, orgID, diagramID, nodeID
 			RETURNING d.*
 		)
 		SELECT `+functionCodeColumns+` FROM gone fc`, orgID, diagramID, nodeID))
+	if err != nil {
+		return FunctionCode{}, err
+	}
+	if err := codeChanged(ctx, tx, orgID, diagramID, nodeID); err != nil {
+		return FunctionCode{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return FunctionCode{}, err
+	}
+	return gone, nil
 }
