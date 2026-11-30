@@ -17,6 +17,11 @@ export type LiveState =
   | { kind: "reconnecting"; reason: string | null }
   | { kind: "alone"; reason: string };
 
+// The code the editor closes with when its user leaves without saving
+// (LEFT_WITHOUT_SAVING in backend/collaboration/src/codes.ts). The service then
+// drops the room at once if nobody else is in it.
+export const LEFT_WITHOUT_SAVING = 4000;
+
 // How long to wait for the first sync before editing alone.
 export const FIRST_SYNC_MS = 5000;
 
@@ -26,7 +31,14 @@ const REFUSALS: Record<number, string> = {
   4401: "Sign in again to keep editing live.",
   4403: "Live editing only works at http://localhost:3000.",
   4404: "Live editing is not available for this diagram.",
+  // The standard code for a message over the service's limit. Sending it again cannot work.
+  1009: "This diagram is too big to edit live. Save to keep your changes, then reload the page.",
 };
+
+// The room this browser's copy came from is gone (the service restarted, or
+// everyone was away too long). The copy must never be merged into the new room.
+export const ROOM_RESET = 4409;
+export const ROOM_RESET_ALONE = "Live editing restarted, so you are editing alone. Saving now replaces what others saved since.";
 
 // Codes after which the client keeps retrying, with a message to show.
 const BUSY: Record<number, string> = {

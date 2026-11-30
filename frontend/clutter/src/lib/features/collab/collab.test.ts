@@ -8,7 +8,7 @@ import { applyChanges } from "./writeDoc";
 import { initials, localPresence, peersFrom, presenceTint } from "./presence";
 
 describe("closeAction", () => {
-  it.each([4400, 4401, 4403, 4404])("stops retrying on %i", (code) => {
+  it.each([1009, 4400, 4401, 4403, 4404])("stops retrying on %i", (code) => {
     expect(closeAction(code).stop).toBe(true);
   });
 
@@ -38,9 +38,10 @@ describe("collabUrl", () => {
 });
 
 describe("presence", () => {
-  it("shares only the id, name and colour", () => {
+  it("shares only the id, name, colour and whether this screen can save", () => {
     const p = localPresence({ userId: "u-1", displayName: "Test User A" });
-    expect(p).toEqual({ user: { id: "u-1", name: "Test User A", color: presenceTint("u-1") } });
+    expect(p).toEqual({ canSave: true, user: { id: "u-1", name: "Test User A", color: presenceTint("u-1") } });
+    expect(localPresence({ userId: "u-1", displayName: "A" }, false).canSave).toBe(false);
   });
 
   it("gives one person the same colour every time", () => {

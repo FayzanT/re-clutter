@@ -6,7 +6,8 @@
 import type { Tint } from "../../tint";
 
 export type PresenceUser = { id: string; name: string; color: Tint };
-export type Peer = PresenceUser & { tabs: number };
+// canSave is false for a person who only looks (the read-only view on a small screen).
+export type Peer = PresenceUser & { tabs: number; canSave: boolean };
 
 const TINTS: Tint[] = ["blue", "violet", "amber", "grass", "orange", "yellow", "cyan", "pink"];
 
@@ -20,8 +21,8 @@ export function presenceTint(id: string): Tint {
 }
 
 // localPresence is what this browser shares about its user.
-export function localPresence(me: { userId: string; displayName: string }): { user: PresenceUser } {
-  return { user: { id: me.userId, name: me.displayName, color: presenceTint(me.userId) } };
+export function localPresence(me: { userId: string; displayName: string }, canSave = true): { user: PresenceUser; canSave: boolean } {
+  return { canSave, user: { id: me.userId, name: me.displayName, color: presenceTint(me.userId) } };
 }
 
 const NAME_MAX = 64;
@@ -38,8 +39,11 @@ export function peersFrom(states: Map<number, Record<string, unknown>>, ownClien
     if (!u || typeof u.id !== "string" || !u.id) continue;
     const name = typeof u.name === "string" && u.name.trim() ? u.name.trim().slice(0, NAME_MAX) : "Someone";
     const seen = byUser.get(u.id);
-    if (seen) seen.tabs += 1;
-    else byUser.set(u.id, { id: u.id, name, color: presenceTint(u.id), tabs: 1 });
+    const canSave = state.canSave !== false;
+    if (seen) {
+      seen.tabs += 1;
+      seen.canSave ||= canSave;
+    } else byUser.set(u.id, { id: u.id, name, color: presenceTint(u.id), tabs: 1, canSave });
   }
   return [...byUser.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1));
 }

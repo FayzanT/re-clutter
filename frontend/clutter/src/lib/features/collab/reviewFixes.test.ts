@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { BlockEdge, BlockNode } from "../diagram/blocksDocument";
-import { editorDirty, restoreRemoved } from "./editorBridge";
-import { compareTimes, laterSave, savedAtOf } from "./saveOrder";
+import { fromBlocksDocument, toBlocksDocument, type BlockEdge, type BlockNode, type BlocksDocument } from "../diagram/blocksDocument";
+import { LEFT_WITHOUT_SAVING, ROOM_RESET } from "./connection";
+import { editorDirty, leaveWarning, restoreRemoved } from "./editorBridge";
+import { mergeEdges, mergeNodes } from "./mirror";
+import { compareTimes, laterSave, mayMark, savedAtOf } from "./saveOrder";
 
 describe("editorDirty: Saved is never shown before the room's answer is known", () => {
   it("uses the editor's own check while the live answer is not known", () => {
@@ -100,5 +103,79 @@ describe("saveOrder: saves are ordered by the database's time", () => {
   it("replaces a mark with no time, as the service writes when it fills a room", () => {
     expect(laterSave(null, "2026-11-28T10:00:00Z")).toBe(true);
     expect(laterSave({ hash: "h0", by: null, at: null }, "2026-11-28T10:00:00Z")).toBe(true);
+  });
+});
+
+describe("leaveWarning", () => {
+  const peer = (id: string, canSave = true) => ({ id, canSave });
+  const room = (peers: ReturnType<typeof peer>[], kind = "live") => ({ live: true, state: { kind }, peers });
+
+  it("says the changes are lost only when nobody who can save them is here", () => {
+    expect(leaveWarning("Shop", room([]), "me")).toBe("Changes to Shop are not saved. If you leave now, they are lost.");
+    expect(leaveWarning("Shop", room([peer("b", false)]), "me")).toBe("Changes to Shop are not saved. If you leave now, they are lost.");
+    expect(leaveWarning("Shop", room([peer("b")]), "me")).toBe("Changes to Shop are not saved. The other people here can still save them.");
+    expect(leaveWarning("Shop", room([peer("me")]), "me")).toBe("Changes to Shop are not saved. Your other tab can still save them.");
+  });
+
+  it("says yours when editing alone, and does not promise anything while reconnecting", () => {
+    expect(leaveWarning("Shop", { live: false, state: { kind: "off" }, peers: [] }, "me")).toBe("Your changes to Shop are not saved. If you leave now, they are lost.");
+    expect(leaveWarning("Shop", room([], "reconnecting"), "me")).toContain("may be lost");
+  });
+});
+
+describe("the codes shared with the sync service", () => {
+  it("are the ones it uses", () => {
+    const codes = readFileSync(new URL("../../../../../../backend/collaboration/src/codes.ts", import.meta.url), "utf8");
+    expect(codes).toContain(`LEFT_WITHOUT_SAVING = ${LEFT_WITHOUT_SAVING};`);
+    expect(codes).toContain(`roomReset: ${ROOM_RESET},`);
+  });
+});
+
+describe("mayMark: two saves in one second", () => {
+  const mark = (hash: string, at: string | null) => ({ hash, by: "b", at });
+  const noon = "2026-11-30T12:00:00Z";
+
+  it("marks a save sent after the other one was already marked", () => {
+    expect(mayMark(mark("h1", noon), mark("h1", noon), noon)).toBe(true);
+  });
+
+  it("does not mark a save that crossed another in the same second", () => {
+    expect(mayMark(mark("h1", noon), mark("h0", "2026-11-30T11:00:00Z"), noon)).toBe(false);
+    expect(mayMark(mark("h1", noon), null, noon)).toBe(false);
+  });
+
+  it("still follows the time when the times differ", () => {
+    expect(mayMark(mark("h1", noon), null, "2026-11-30T12:00:01Z")).toBe(true);
+    expect(mayMark(mark("h1", noon), mark("h1", noon), "2026-11-30T11:59:59Z")).toBe(false);
+  });
+});
+
+describe("a redraw that meets an unwritten rename", () => {
+  const doc = (name: string, boxed: boolean): BlocksDocument => {
+    const raw = {
+      nodes: [
+        { id: "a", type: "vm", position: { x: 0, y: 0 }, data: { name, fields: {} } },
+        { id: "n", type: "network", position: { x: 300, y: 0 }, data: { name: "net", fields: {} } },
+      ],
+      edges: boxed ? [{ id: "a-n", source: "a", target: "n" }] : [],
+    };
+    const f = fromBlocksDocument(raw);
+    return toBlocksDocument(f.nodes, f.edges);
+  };
+  const redraw = (canvas: BlocksDocument, room: BlocksDocument, prev: BlocksDocument) => {
+    const local = fromBlocksDocument(canvas);
+    const next = fromBlocksDocument(room);
+    return toBlocksDocument(mergeNodes(local.nodes, next.nodes, prev), mergeEdges(local.edges, next.edges, prev));
+  };
+
+  it("keeps the server in the network someone else put it in", () => {
+    const now = redraw(doc("renamed", false), doc("web", true), doc("web", false));
+    expect(now.nodes.find((n) => n.id === "a")!.data.name).toBe("renamed");
+    expect(now.edges).toHaveLength(1);
+  });
+
+  it("keeps the server in the network this person put it in, or took it out of", () => {
+    expect(redraw(doc("web", true), doc("web", false), doc("web", false)).edges).toHaveLength(1);
+    expect(redraw(doc("web", false), doc("web", true), doc("web", true)).edges).toHaveLength(0);
   });
 });

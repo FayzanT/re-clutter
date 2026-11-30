@@ -1,6 +1,8 @@
 // lib/features/diagram/hooks.ts
 
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { compareTimes, savedAtOf } from "../collab/saveOrder";
 import { patchProjectDiagrams } from "../projects/diagramCache";
 import { diagramApi } from "./api";
 import { emptyBlocksDocument, isBlocksDocument, type BlocksDocument } from "./blocksDocument";
@@ -174,6 +176,30 @@ export const useSaveBlocksDiagram = (token?: string | null) => {
       patchProjectDiagrams(qc, vars.projectId, (prev) => prev.map((d) => (d.id === updated.id ? { ...d, name: updated.name } : d)));
     },
   });
+};
+
+// A save made by someone else in the diagram's live room: this browser's copies
+// of the diagram follow it, as they do its own saves. A copy read after that
+// save is newer and is kept.
+export const useAdoptSavedDiagram = () => {
+  const qc = useQueryClient();
+
+  return useCallback(
+    (projectId: string, diagramId: string, saved: { name: string; document: BlocksDocument; at: string }) => {
+      const adopt = (d: Diagram): Diagram => {
+        const held = savedAtOf(d);
+        if (held && !(compareTimes(saved.at, held) > 0)) return d;
+        // Diagram's type names only A's layout; a building-block diagram holds this one.
+        return { ...d, name: saved.name, data: saved.document as unknown as Diagram["data"], latestUpdateAt: saved.at };
+      };
+      const before = qc.getQueryData<Diagram>(diagramKeys.detail(projectId, diagramId));
+      if (before && adopt(before) === before) return;
+      qc.setQueryData<Diagram>(diagramKeys.detail(projectId, diagramId), (prev) => prev && adopt(prev));
+      qc.setQueryData<Diagram[]>(diagramKeys.list(projectId), (prev) => prev?.map((d) => (d.id === diagramId ? adopt(d) : d)));
+      patchProjectDiagrams(qc, projectId, (prev) => prev.map((d) => (d.id === diagramId ? { ...d, name: saved.name } : d)));
+    },
+    [qc],
+  );
 };
 
 // Generation is requested after every successful save. The preview reads the

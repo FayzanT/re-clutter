@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CLOSE } from "../src/codes.ts";
+import { CLOSE, LEFT_WITHOUT_SAVING } from "../src/codes.ts";
 import { loadConfig, type Config } from "../src/config.ts";
 import { startServer, type CollabServer } from "../src/server.ts";
 import { fakeApi, rawPresence, TestClient, tokenFor, until, type ClientOptions, type FakeDiagram } from "./helpers.ts";
@@ -223,6 +223,80 @@ describe("syncing a diagram", () => {
     await until(() => bobAgain.nodeIds().length === 3 && alice.nodeIds().length === 3, "both to catch up");
     expect(bobAgain.nodeIds()).toEqual(all);
     expect(alice.nodeIds()).toEqual(all);
+  });
+
+  it("refuses a copy of a room that is gone, and takes nothing from it", async () => {
+    await start();
+    const alice = connect(ALICE);
+    await alice.waitSynced();
+    alice.addNode("edited-here");
+    alice.ws.close(LEFT_WITHOUT_SAVING);
+    await alice.waitClosed();
+    await until(() => server.rooms.size === 0, "the room to be dropped");
+
+    const bob = connect(BOB);
+    await bob.waitSynced();
+    const back = connect(ALICE, DIAGRAM_1, { doc: alice.doc });
+    expect((await back.waitClosed()).code).toBe(CLOSE.roomReset);
+    expect(bob.nodeIds()).toEqual(["saved-1"]);
+    expect(back.nodeIds()).toContain("edited-here");
+
+    const fresh = connect(ALICE);
+    await fresh.waitSynced();
+    expect(fresh.nodeIds()).toEqual(["saved-1"]);
+  });
+
+  // Reconnect with the copy a client already has, naming its room.
+  const resume = (token: string, old: TestClient): TestClient => {
+    const id = (old.doc.getMap("meta").get("room") as { id: number }).id;
+    return connect(token, DIAGRAM_1, { doc: old.doc }, `?projectId=${PROJECT}&room=${id}`);
+  };
+  const restart = async (): Promise<void> => {
+    await server.close();
+    await start();
+  };
+
+  it("takes a lost room back from the people who were in it, with everyone's unsaved edits", async () => {
+    await start();
+    const alice = connect(ALICE);
+    const bob = connect(BOB);
+    await Promise.all([alice.waitSynced(), bob.waitSynced()]);
+    alice.addNode("unsaved");
+    await until(() => bob.nodeIds().includes("unsaved"), "the edit to arrive");
+    await restart();
+    alice.addNode("alice-away");
+    bob.addNode("bob-away");
+    (bob.doc.getMap("nodes").get("unsaved") as { set(k: string, v: unknown): void }).set("name", "renamed away");
+    const [a2, b2] = [resume(ALICE, alice), resume(BOB, bob)];
+    const all = ["alice-away", "bob-away", "saved-1", "unsaved"];
+    await until(() => a2.nodeIds().join() === all.join() && b2.nodeIds().join() === all.join(), "both copies to meet");
+    expect((a2.doc.getMap("nodes").get("unsaved") as { get(k: string): unknown }).get("name")).toBe("renamed away");
+    const late = connect(ALICE);
+    await late.waitSynced();
+    expect(late.nodeIds()).toEqual(all);
+  });
+
+  it("does not take a lost room back once another room is in its place", async () => {
+    await start();
+    const alice = connect(ALICE);
+    await alice.waitSynced();
+    alice.addNode("unsaved");
+    await restart();
+    const bob = connect(BOB);
+    await bob.waitSynced();
+    expect((await resume(ALICE, alice).waitClosed()).code).toBe(CLOSE.roomReset);
+    expect(bob.nodeIds()).toEqual(["saved-1"]);
+  });
+
+  it("gives nobody an empty diagram when a client names a room and brings nothing", async () => {
+    await start();
+    const liar = connect(ALICE, DIAGRAM_1, {}, `?projectId=${PROJECT}&room=12345`);
+    await liar.waitSynced();
+    expect((await connect(BOB).waitClosed()).code).toBe(CLOSE.notReady);
+    expect((await until(() => liar.closed !== null, "the liar to be closed", 4000), liar.closed!.code)).toBe(CLOSE.roomReset);
+    const bob = connect(BOB);
+    await bob.waitSynced();
+    expect(bob.nodeIds()).toEqual(["saved-1"]);
   });
 
   it("drops an empty room, so the next visitor gets the saved copy", async () => {

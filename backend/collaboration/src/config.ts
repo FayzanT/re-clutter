@@ -71,7 +71,7 @@ export function loadConfig(env: Env = process.env): Config {
     apiUrl: httpOrigin("COLLAB_API_URL", env.COLLAB_API_URL || "http://localhost:8787"),
     allowedOrigins,
     accessTimeoutMs: int(env, "COLLAB_ACCESS_TIMEOUT_MS", 5000, 100, 60_000),
-    maxMessageBytes: int(env, "COLLAB_MAX_MESSAGE_BYTES", 1024 * 1024, 1024, 64 * 1024 * 1024),
+    maxMessageBytes: int(env, "COLLAB_MAX_MESSAGE_BYTES", 8 * 1024 * 1024, 1024, 64 * 1024 * 1024),
     maxClientsPerRoom: int(env, "COLLAB_MAX_CLIENTS_PER_ROOM", 20, 1, 1000),
     maxRooms: int(env, "COLLAB_MAX_ROOMS", 100, 1, 100_000),
     roomIdleMs: int(env, "COLLAB_ROOM_IDLE_MS", 30_000, 0, 3_600_000),

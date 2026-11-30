@@ -13,13 +13,14 @@
 // parts it changed (name, place, size, each field) are kept over the room's.
 // The next write sends them; everything else comes from the room.
 
-import { parentsFirst, toBlocksDocument, type BlockEdge, type BlockNode, type BlocksDocument, type BlocksDocumentNode } from "../diagram/blocksDocument";
+import { fromBlocksDocument, parentsFirst, toBlocksDocument, type BlockEdge, type BlockNode, type BlocksDocument, type BlocksDocumentNode } from "../diagram/blocksDocument";
 import { stableJson } from "./sharedDoc";
 
 export function mergeNodes(local: BlockNode[], rebuilt: BlockNode[], prev: BlocksDocument | null = null): BlockNode[] {
   const mine = new Map(local.map((n) => [n.id, n]));
   const was = new Map((prev?.nodes ?? []).map((n) => [n.id, n]));
   const now = new Map(toBlocksDocument(local, []).nodes.map((n) => [n.id, n]));
+  const wasIn = new Map((prev ? fromBlocksDocument(prev).nodes : []).map((n) => [n.id, n.parentId]));
 
   const out: BlockNode[] = [];
   for (const n of rebuilt) {
@@ -37,7 +38,7 @@ export function mergeNodes(local: BlockNode[], rebuilt: BlockNode[], prev: Block
     const base: BlockNode = l.measured ? { ...n, selected: l.selected, measured: l.measured } : { ...n, selected: l.selected };
     const w = was.get(n.id);
     const c = now.get(n.id);
-    out.push(prev && w && c ? keepLocal(base, l, w, c) : base);
+    out.push(prev && w && c ? keepLocal(base, l, w, c, wasIn.get(n.id)) : base);
   }
   // Added here but not yet written.
   const inRoom = new Set(rebuilt.map((n) => n.id));
@@ -51,11 +52,13 @@ const same = (a: unknown, b: unknown) => stableJson(a) === stableJson(b);
 // saved form is now, against was) over the room's version (room): its name,
 // its place (and box), its size, and each field it changed. The rest is the
 // room's, so another person's edit to another part of the block is kept.
-function keepLocal(room: BlockNode, local: BlockNode, was: BlocksDocumentNode, now: BlocksDocumentNode): BlockNode {
+function keepLocal(room: BlockNode, local: BlockNode, was: BlocksDocumentNode, now: BlocksDocumentNode, wasIn: string | undefined): BlockNode {
   if (same(was, now)) return room;
   const out: BlockNode = { ...room, data: { ...room.data, fields: { ...room.data.fields } } };
   if (was.data.name !== now.data.name) out.data.name = local.data.name;
-  if (!same(was.position, now.position) || room.parentId !== local.parentId) {
+  // Put in or taken out of a box here: that box and place. Only moved: the new
+  // place, unless the block is in another box by now, where it means nothing.
+  if (local.parentId !== wasIn || (!same(was.position, now.position) && room.parentId === local.parentId)) {
     out.position = local.position;
     out.data.networkEdgeId = local.data.networkEdgeId;
     if (local.parentId) out.parentId = local.parentId;

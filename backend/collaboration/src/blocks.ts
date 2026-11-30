@@ -195,3 +195,54 @@ export function readDoc(ydoc: Y.Doc): { name: string; document: BlocksDocument }
   const name = ydoc.getMap("meta").get("name");
   return { name: typeof name === "string" ? name : "", document: canonical({ engine: "blocks", nodes, edges }) };
 }
+
+function savedMark(ydoc: Y.Doc): Record<string, unknown> | null {
+  const saved = ydoc.getMap("meta").get("saved");
+  return isRecord(saved) ? saved : null;
+}
+
+// Does the document hold exactly what was last saved?
+export function matchesMark(ydoc: Y.Doc): boolean {
+  const { name, document } = readDoc(ydoc);
+  return savedMark(ydoc)?.hash === savedHash(name, document);
+}
+
+// When the last save was marked, in ms since 1970. Null if the mark has no time.
+export function markedAt(ydoc: Y.Doc): number | null {
+  const at = savedMark(ydoc)?.at;
+  const ms = typeof at === "string" ? Date.parse(at) : Number.NaN;
+  return Number.isNaN(ms) ? null : ms;
+}
+
+// Does the document hold this saved diagram? Box sizes are left out: A's save drops them.
+export function holds(ydoc: Y.Doc, saved: unknown, name: string): boolean {
+  const here = readDoc(ydoc);
+  const plain = (doc: BlocksDocument): string => {
+    const { nodes, edges } = canonical(doc);
+    return stableJson({ nodes: nodes.map(({ width: _w, height: _h, ...rest }) => rest), edges });
+  };
+  return here.name === name && plain(here.document) === plain(parseSaved(saved));
+}
+
+// A room's own id, and the newest save it was filled with, kept in the document
+// so that a copy of it can be recognised after the service lost the room.
+export interface RoomId {
+  id: number;
+  savedAt: number | null;
+}
+
+export function writeRoomId(ydoc: Y.Doc, room: RoomId): void {
+  ydoc.getMap("meta").set("room", { id: room.id, savedAt: room.savedAt });
+}
+
+export function readRoomId(ydoc: Y.Doc): RoomId | null {
+  const room = ydoc.getMap("meta").get("room");
+  if (!isRecord(room) || typeof room.id !== "number") return null;
+  return { id: room.id, savedAt: typeof room.savedAt === "number" ? room.savedAt : null };
+}
+
+// Note that the diagram was saved elsewhere. No content has an empty hash, so
+// the room shows unsaved changes until someone in it saves.
+export function markSavedElsewhere(ydoc: Y.Doc, at: number): void {
+  ydoc.getMap("meta").set("saved", { hash: "", by: null, at: new Date(at).toISOString() });
+}

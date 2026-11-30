@@ -12,6 +12,22 @@ export function editorDirty(live: { live: boolean; dirty: boolean | null }, loca
   return live.live && live.dirty !== null ? live.dirty : localDirty;
 }
 
+// leaveWarning is what the dialog says on leaving with unsaved changes. Live,
+// the changes stay with whoever is still in the room and can save (this person
+// in another tab counts), so only the last one to leave loses them.
+export function leaveWarning(
+  name: string,
+  live: { live: boolean; state: { kind: string }; peers: { id: string; canSave: boolean }[] },
+  ownId: string | null,
+): string {
+  if (!live.live) return `Your changes to ${name} are not saved. If you leave now, they are lost.`;
+  if (live.state.kind === "reconnecting") return `Changes to ${name} are not saved, and live editing is reconnecting. If you leave now, yours may be lost.`;
+  const savers = live.peers.filter((p) => p.canSave);
+  if (savers.length === 0) return `Changes to ${name} are not saved. If you leave now, they are lost.`;
+  const who = savers.some((p) => p.id !== ownId) ? "The other people here" : "Your other tab";
+  return `Changes to ${name} are not saved. ${who} can still save them.`;
+}
+
 type Canvas = { nodes: BlockNode[]; edges: BlockEdge[] };
 
 // restoreRemoved brings back what one removal took, for the Undo in its

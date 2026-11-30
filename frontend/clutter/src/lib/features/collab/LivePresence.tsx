@@ -31,7 +31,7 @@ function statusText(state: LiveState, others: number): string | null {
     case "live":
       return others === 0 ? "Live: only you here" : `Live: ${others + 1} people here`;
     case "reconnecting":
-      return state.reason ?? "Reconnecting. Your edits are kept and sent when it is back.";
+      return state.reason ?? "Reconnecting. Your edits are kept here.";
     case "alone":
       return state.reason;
   }

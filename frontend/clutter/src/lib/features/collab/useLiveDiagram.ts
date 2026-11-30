@@ -23,11 +23,11 @@ import { flushSync } from "react-dom";
 import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
 import { fromBlocksDocument, toBlocksDocument, type BlockEdge, type BlockNode } from "../diagram/blocksDocument";
-import { closeAction, collabUrl, FIRST_SYNC_MS, NO_FIRST_SYNC, type LiveState } from "./connection";
+import { closeAction, collabUrl, FIRST_SYNC_MS, LEFT_WITHOUT_SAVING, NO_FIRST_SYNC, ROOM_RESET, ROOM_RESET_ALONE, type LiveState } from "./connection";
 import { mergeEdges, mergeName, mergeNodes } from "./mirror";
 import { localPresence, peersFrom, type Peer } from "./presence";
-import { laterSave } from "./saveOrder";
-import { EDGES, META, NODES, readSavedMark, readShared, savedHash, type SavedMark } from "./sharedDoc";
+import { laterSave, mayMark } from "./saveOrder";
+import { EDGES, META, NODES, readSavedMark, readShared, roomIdOf, savedHash, type SavedMark } from "./sharedDoc";
 import { applyChanges, LOCAL, writeWhole, type Diagram } from "./writeDoc";
 
 // At most one position write per DRAG_MS while a block is dragged.
@@ -46,6 +46,9 @@ export type LiveCanvas = {
   setName: (f: (cur: string) => string) => void;
 };
 
+// A saved diagram with the mark it matched.
+export type SavedDiagram = Diagram & { mark: SavedMark };
+
 export type LiveDiagram = {
   state: LiveState;
   // True while the room is in use: the shared document is the source of truth.
@@ -56,7 +59,7 @@ export type LiveDiagram = {
   // Whether the room matches the last save; null when not live or not known yet.
   dirty: boolean | null;
   // The diagram as it was when it last matched the last save, for the deploy panel.
-  savedDiagram: Diagram | null;
+  savedDiagram: SavedDiagram | null;
   saved: SavedMark | null;
   undo: () => void;
   redo: () => void;
@@ -67,19 +70,33 @@ export type LiveDiagram = {
   // time for the save (saveOrder.ts), unless a later save is already marked.
   beforeSave: (target: Diagram) => Promise<string | null>;
   afterSave: (hash: string, at: string) => void;
+  // Leaves the room for good, telling the service the changes are not wanted.
+  // With nobody else here, the room goes back to the last save.
+  leaveWithoutSaving: () => void;
 };
 
 // The signed-in user: undefined while still loading, null when signed out.
 type Me = { userId: string; displayName: string } | null | undefined;
 
-export function useLiveDiagram(opts: { diagramId: string; projectId: string; me: Me; enabled: boolean; canvas: LiveCanvas }): LiveDiagram {
-  const { diagramId, projectId, me, enabled, canvas } = opts;
+export function useLiveDiagram(opts: {
+  diagramId: string;
+  projectId: string;
+  me: Me;
+  enabled: boolean;
+  // Whether this screen can save: false on the read-only view.
+  canSave: boolean;
+  canvas: LiveCanvas;
+}): LiveDiagram {
+  const { diagramId, projectId, me, enabled, canSave, canvas } = opts;
   const url = enabled ? collabUrl(process.env.NEXT_PUBLIC_COLLAB_URL) : null;
 
   const [state, setState] = useState<LiveState>(() => (url ? { kind: "connecting" } : { kind: "off" }));
   const [peers, setPeers] = useState<Peer[]>([]);
   const [hashes, setHashes] = useState<{ current: string | null; saved: SavedMark | null }>({ current: null, saved: null });
-  const [savedDiagram, setSavedDiagram] = useState<Diagram | null>(null);
+  const [savedDiagram, setSavedDiagram] = useState<SavedDiagram | null>(null);
+  // Counts the rooms joined: a new one when the old one was reset.
+  const [joins, setJoins] = useState(0);
+  const canSaveNow = useRef(canSave);
 
   // The latest canvas, read by the listeners below. A layout effect, so it
   // is current before any network message can be handled after a render.
@@ -88,14 +105,21 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
     latest.current = canvas;
   });
 
-  const room = useRef<{ ydoc: Y.Doc; undo: Y.UndoManager } | null>(null);
+  const room = useRef<{ ydoc: Y.Doc; undo: Y.UndoManager; leave: (code: number) => void } | null>(null);
   // What this browser last read from or wrote to the room, in saved form:
   // the "before" of the next local change.
   const base = useRef<Diagram | null>(null);
   // This browser's last save, so that if another browser's older save is
   // marked over it (two saves crossing), this one puts the newer mark back.
   const ownSave = useRef<SavedMark | null>(null);
+  // The room's mark when this browser's save was sent (saveOrder.ts).
+  const markAtSend = useRef<SavedMark | null>(null);
   const lastWrite = useRef(0);
+  // Tells the room again whether this screen can save.
+  const presence = useRef<(() => void) | null>(null);
+  // What this browser held of a reset room with nothing unsaved, until the new
+  // room is drawn: edits made meanwhile are told apart by it.
+  const carry = useRef<Diagram | null>(null);
   const dragTimer = useRef<number | null>(null);
 
   const formOf = (c: LiveCanvas): Diagram => ({ name: c.name, document: toBlocksDocument(c.nodes, c.edges) });
@@ -130,6 +154,8 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
     let synced = false;
     let stopped = false;
     let pending = false;
+    // Whether the room as this browser has it is known to hold nothing unsaved.
+    let clean = false;
     // Hashes are worked out asynchronously; only the newest one counts.
     let seq = 0;
     setState({ kind: "connecting" });
@@ -141,6 +167,12 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
       base.current = null;
       setPeers([]);
       setState({ kind: "alone", reason });
+    };
+
+    const leave = (code: number) => {
+      stopped = true;
+      provider.shouldConnect = false;
+      provider.ws?.close(code);
     };
 
     // Draw the room on the canvas, and work out whether it is saved.
@@ -155,7 +187,8 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
       pending = false;
       if (stopped) return;
       if (base.current) flush();
-      const prev = base.current;
+      const prev = base.current ?? carry.current;
+      carry.current = null;
       const shared = readShared(ydoc);
       const rebuilt = fromBlocksDocument(shared.document);
       base.current = { name: shared.name, document: toBlocksDocument(rebuilt.nodes, rebuilt.edges) };
@@ -181,11 +214,13 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
       }
       const mark = readSavedMark(ydoc);
       setHashes({ current, saved: mark });
-      if (mark && mark.hash === current) setSavedDiagram(shared);
+      clean = mark?.hash === current;
+      if (mark && mark.hash === current) setSavedDiagram({ ...shared, mark });
     };
 
     const onUpdate = (_u: Uint8Array, origin: unknown) => {
       if (!synced || stopped) return;
+      clean = false;
       if (origin === LOCAL || origin === SAVING) {
         // The canvas already shows it; only the saved state can change.
         void track(readShared(ydoc));
@@ -208,9 +243,13 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
       if (!synced) {
         synced = true;
         window.clearTimeout(firstSync);
-        room.current = { ydoc, undo };
+        room.current = { ydoc, undo, leave };
         draw();
       }
+      // Named on every reconnect, so a service that lost the room takes it back
+      // from this copy instead of starting another (rooms.ts in the service).
+      const id = roomIdOf(ydoc);
+      if (id !== null) provider.params = { projectId, room: String(id) };
       setState({ kind: "live" });
     });
     provider.on("status", ({ status }) => {
@@ -219,16 +258,29 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
     });
     provider.on("connection-close", (event) => {
       if (stopped) return;
+      if (event?.code === ROOM_RESET) {
+        // Another room took this one's place. With nothing unsaved, join it with
+        // a new copy; otherwise keep the canvas, and say so.
+        if (!clean || !base.current) stop(ROOM_RESET_ALONE);
+        else {
+          carry.current = base.current;
+          stop("");
+          setJoins((n) => n + 1);
+        }
+        return;
+      }
       const action = closeAction(event?.code);
       if (action.stop) stop(action.reason);
       else if (synced) setState({ kind: "reconnecting", reason: action.reason });
     });
 
-    provider.awareness.setLocalState(localPresence({ userId, displayName }));
+    provider.awareness.setLocalState(localPresence({ userId, displayName }, canSaveNow.current));
     const onAwareness = () => {
       if (!stopped) setPeers(peersFrom(provider.awareness.getStates() as Map<number, Record<string, unknown>>, ydoc.clientID));
     };
     provider.awareness.on("change", onAwareness);
+    const sayCanSave = () => provider.awareness.setLocalStateField("canSave", canSaveNow.current);
+    presence.current = sayCanSave;
 
     return () => {
       stopped = true;
@@ -236,6 +288,7 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
       if (dragTimer.current !== null) window.clearTimeout(dragTimer.current);
       dragTimer.current = null;
       provider.awareness.off("change", onAwareness);
+      presence.current = null;
       ydoc.off("update", onUpdate);
       room.current = null;
       base.current = null;
@@ -244,7 +297,12 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
       provider.destroy();
       ydoc.destroy();
     };
-  }, [url, signedOut, userId, displayName, diagramId, projectId, flush]);
+  }, [url, signedOut, userId, displayName, diagramId, projectId, flush, joins]);
+
+  useEffect(() => {
+    canSaveNow.current = canSave;
+    presence.current?.();
+  }, [canSave]);
 
   // After each local change, write it: at once, or at most every DRAG_MS
   // while a block is dragged. The drag's end always writes, since the
@@ -283,6 +341,7 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
       flush();
       writeWhole(r.ydoc, target, SAVING);
       base.current = target;
+      markAtSend.current = readSavedMark(r.ydoc);
       return savedHash(target.name, target.document);
     },
     [flush],
@@ -293,11 +352,13 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
       if (!r || !userId) return;
       const mark: SavedMark = { hash, by: userId, at };
       ownSave.current = mark;
-      if (!laterSave(readSavedMark(r.ydoc), at)) return;
+      if (!mayMark(readSavedMark(r.ydoc), markAtSend.current, at)) return;
       r.ydoc.transact(() => r.ydoc.getMap(META).set("saved", mark), SAVING);
     },
     [userId],
   );
+
+  const leaveWithoutSaving = useCallback(() => room.current?.leave(LEFT_WITHOUT_SAVING), []);
 
   const live = state.kind === "live" || state.kind === "reconnecting";
   // Signed out: the service would refuse with 4401, so do not ask it.
@@ -315,5 +376,6 @@ export function useLiveDiagram(opts: { diagramId: string; projectId: string; me:
     stopCapturing,
     beforeSave,
     afterSave,
+    leaveWithoutSaving,
   };
 }

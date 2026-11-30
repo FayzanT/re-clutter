@@ -25,6 +25,8 @@ export type Access =
       // When the login ends, in ms since 1970. Null if the token has no end time.
       expiresAt: number | null;
       diagramName: string;
+      // When the saved diagram was last saved, in ms since 1970. Null if unknown.
+      savedAt: number | null;
       document: Record<string, unknown>;
     }
   | { ok: false; code: CloseCode; reason: string };
@@ -106,5 +108,14 @@ export async function checkAccess(req: AccessRequest, cfg: Config, fetchFn: type
   const claims = readClaims(token);
   if (!claims) return refuse(CLOSE.unauthorized, "not signed in");
 
-  return { ok: true, ...claims, diagramName: typeof diagram.name === "string" ? diagram.name : "", document };
+  // A names the column latest_update_at here and latestUpdateAt in its other answers.
+  const at = typeof diagram.latest_update_at === "string" ? diagram.latest_update_at : diagram.latestUpdateAt;
+  const savedAt = typeof at === "string" ? Date.parse(at) : Number.NaN;
+  return {
+    ok: true,
+    ...claims,
+    diagramName: typeof diagram.name === "string" ? diagram.name : "",
+    savedAt: Number.isNaN(savedAt) ? null : savedAt,
+    document,
+  };
 }

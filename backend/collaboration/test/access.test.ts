@@ -48,7 +48,7 @@ describe("checkAccess", () => {
   it("lets a member in and returns the saved document", async () => {
     const api = fakeApi(200, okBody());
     const got = await checkAccess(request(), cfg, api.fetchFn);
-    expect(got).toEqual({ ok: true, userId: USER, expiresAt: null, diagramName: "Demo", document: blocks });
+    expect(got).toEqual({ ok: true, userId: USER, expiresAt: null, diagramName: "Demo", savedAt: null, document: blocks });
     expect(api.calls).toEqual([
       { url: `http://localhost:8787/diagram?projectId=${PROJECT}&diagramId=${DIAGRAM}`, authorization: TOKEN },
     ]);

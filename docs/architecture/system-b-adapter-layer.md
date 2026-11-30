@@ -564,7 +564,7 @@ The pages, in the order a new user meets them:
 | Deploy panel: deploy, destroy, live status, logs, outputs | AWS only | every deployment, with its compatibility line, one named state (Not deployed, Live, Failed, Destroyed and the running states) and one next action (Deploy, Update, Up to date, Deploy again, Destroy again after a failed destroy, or Show log while a run is going), and "What was built" |
 | Run history | partly | per deployment: the latest run, the last successful deploy and the runs seen since the page opened |
 | Members and roles | a page with the member count and the signed-in member | real invites (needed before live collaboration) |
-| Live collaboration | not built | built by the other team on the stable diagram document (ADR-013) |
+| Live collaboration | not built | several people edit one building-block diagram at once (`backend/collaboration`, built by the other team on the stable diagram document, ADR-013). Local only so far: the service has no hosting or TLS |
 | Import from AWS | not built | read-only discovery that becomes a diagram (a should-have in the team's ENEL 500 Design Roadmap) |
 
 The finished demo goes like this. Sign in, and show the AWS and OpenStack connections as verified. Draw a VM, a network, a volume and a function. The OpenStack deployment flags the function, and the user leaves it out of that deployment. Deploy to AWS and to OpenStack, show the resources in each cloud's own console, and destroy both. Live collaboration and import from AWS join the demo when they exist.

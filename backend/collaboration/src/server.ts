@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { checkAccess, type Access } from "./access.ts";
-import { CLOSE } from "./codes.ts";
+import { CLOSE, LEFT_WITHOUT_SAVING } from "./codes.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { handleConnection } from "./connection.ts";
 import { Rooms } from "./rooms.ts";
@@ -65,6 +65,8 @@ export async function startServer(cfg: Config, fetchFn: typeof fetch = fetch): P
     const url = new URL(req.url ?? "/", "http://localhost");
     const diagramId = url.pathname.slice(1);
     const access = await check(req, diagramId, url.searchParams.get("projectId"));
+    const named = url.searchParams.get("room");
+    const resume = named !== null && /^\d{1,10}$/.test(named) ? Number(named) : null;
     if (socket.destroyed) return;
 
     wss.handleUpgrade(req, socket, head, (client) => {
@@ -74,12 +76,20 @@ export async function startServer(cfg: Config, fetchFn: typeof fetch = fetch): P
         refuse(client, access.code, access.reason);
         return;
       }
-      const room = rooms.join(diagramId, client, { document: access.document, name: access.diagramName });
+      if (rooms.notReady(diagramId, resume)) {
+        refuse(client, CLOSE.notReady, "not ready");
+        return;
+      }
+      const room = rooms.join(diagramId, client, { document: access.document, name: access.diagramName, savedAt: access.savedAt }, resume);
       if (!room) {
         refuse(client, CLOSE.full, "full");
         return;
       }
-      handleConnection(client, room, access, { pingMs: cfg.pingMs, onClose: () => rooms.leave(room, client) });
+      handleConnection(client, room, access, {
+        pingMs: cfg.pingMs,
+        onSync: () => rooms.settle(room),
+        onClose: (code) => rooms.leave(room, client, code === LEFT_WITHOUT_SAVING),
+      });
     });
   };
 

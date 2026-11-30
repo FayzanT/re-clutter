@@ -46,3 +46,14 @@ export function laterSave(current: SavedMark | null, at: string): boolean {
   const c = compareTimes(at, current.at);
   return Number.isNaN(c) || c > 0;
 }
+
+// mayMark says whether this browser's save at `at` may become the room's mark.
+// A's times are whole seconds, so two saves can share one. A mark is written
+// only once its save is done, so a save sent while `current` was already the
+// mark (markAtSend) is later than it, even at the same time. Two saves that
+// crossed in one second stay unmarked: "Saved" is never shown for a guess.
+export function mayMark(current: SavedMark | null, markAtSend: SavedMark | null, at: string): boolean {
+  if (laterSave(current, at)) return true;
+  if (!current?.at || compareTimes(at, current.at) !== 0) return false;
+  return markAtSend?.hash === current.hash && markAtSend.at === current.at && markAtSend.by === current.by;
+}

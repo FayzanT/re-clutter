@@ -498,7 +498,7 @@ async function main(): Promise<void> {
   await test("LIM-01", "Limits", "A message over 1 MiB", "closed with 1009", async () => {
     const ws = await joinedRaw(headersFor(A.token), path(d1, proj));
     const closed = closeOf(ws);
-    ws.send(Buffer.alloc(1024 * 1024 + 10, 0));
+    ws.send(Buffer.alloc(8 * 1024 * 1024 + 10, 0));
     const code = await closed;
     check(code === 1009, `closed with ${code}`);
     return `closed with ${code}; the others stay connected: ${a.provider.wsconnected && b.provider.wsconnected}`;

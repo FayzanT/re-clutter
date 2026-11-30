@@ -10,7 +10,9 @@ The live sync service. It lets several signed-in users edit the same building-bl
 - The service calls A's `GET /diagram` with that token. A decides if the user may open the diagram.
 - The first user in a room gets the saved diagram. After that, every change is sent to everyone in the room.
 - The service has no JWT secret and no database access. It never saves. The editor's Save button does that.
-- A room is dropped 30 seconds after the last user leaves. Changes that were not saved are lost.
+- A room is dropped 30 seconds after the last user leaves. Changes that were not saved are lost. If the last user chose "Leave without saving", it is dropped at once.
+- A room is filled from the saved diagram only when it is made. If the diagram was saved another way meanwhile (by someone editing alone, or straight through A's API), the next person to join finds out: an empty room with nothing unsaved is filled again, and any other room shows "Unsaved changes" until someone in it saves, which replaces the other save.
+- A browser that was in a room names it when it reconnects (`room`, the id in `meta.room`). If the service lost that room (a restart, or everyone was away too long) and no other took its place, the room is made again from the browsers' own copies, so nothing unsaved is lost. If another room took its place, the old copy is refused and never merged: with nothing unsaved the editor joins the new room, otherwise it keeps its canvas and edits alone.
 - Only building-block diagrams work. Old AWS diagrams are refused.
 
 ## Run it
@@ -39,7 +41,7 @@ Run these in `backend/collaboration`. They need no database and no running app.
 
 ```bash
 npm run typecheck     # no errors
-npm test              # 5 files, 118 tests pass
+npm test              # 5 files, 133 tests pass
 ```
 
 ### Against the real app
@@ -83,7 +85,7 @@ All are optional environment variables. A bad value stops the service at start.
 | `COLLAB_API_URL` | `http://localhost:8787` | A's API. |
 | `COLLAB_ALLOWED_ORIGINS` | `http://localhost:3000` | Websites that may connect, separated by commas. |
 | `COLLAB_ACCESS_TIMEOUT_MS` | `5000` | How long to wait for A's API. |
-| `COLLAB_MAX_MESSAGE_BYTES` | `1048576` | Largest message a client may send. |
+| `COLLAB_MAX_MESSAGE_BYTES` | `8388608` | Largest message a client may send. A browser bringing a room back sends its whole document, with what Undo keeps, in one. |
 | `COLLAB_MAX_CLIENTS_PER_ROOM` | `20` | Most connections in one room. |
 | `COLLAB_MAX_ROOMS` | `100` | Most rooms at one time. |
 | `COLLAB_ROOM_IDLE_MS` | `30000` | How long an empty room is kept. |
@@ -100,10 +102,14 @@ A browser cannot read the HTTP status of a failed WebSocket. So the service open
 | 4401 | Not signed in, or the login ended |
 | 4403 | The website's address is not allowed |
 | 4404 | The diagram does not exist, or the user has no access |
+| 4409 | The client holds a copy of a room that is gone |
+| 4425 | Someone is bringing the room back; try again in a moment |
 | 4429 | The room or the service is full |
 | 4500 | A's API could not be reached |
 
-The `y-websocket` client reconnects after every close. The editor must stop it on 4400, 4401, 4403 and 4404.
+The `y-websocket` client reconnects after every close. The editor must stop it on 4400, 4401, 4403 and 4404, and start with a new document (or edit alone) on 4409.
+
+The editor closes with 4000 when its user leaves without saving.
 
 ## The shared document
 
@@ -112,7 +118,7 @@ The saved format is B's (`blocksDocument.ts` in the frontend). The shared Yjs do
 ```text
 nodes : node id -> { kind, name, position: {x, y}, size: {width, height}, fields: one entry per field }
 edges : edge id -> { source, target }
-meta  : { name, saved: { hash, by, at } }
+meta  : { name, saved: { hash, by, at }, room: { id, savedAt } }
 ```
 
 - `size` is there only for a network box. The saved format keeps it as `width` and `height` on the node. Both must be positive numbers, or the size is dropped.

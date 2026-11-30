@@ -726,13 +726,19 @@ export default function DeploymentRow({
             </p>
           ))}
           <p className="text-muted-foreground text-xs">It runs in your own cloud account. You can destroy it later.</p>
+          {/* Someone else in the diagram can change it while this is open. */}
+          {reasons.apply && (
+            <p role="alert" data-testid="deploy-confirm-reason" className="text-warning text-sm">
+              {reasons.apply}
+            </p>
+          )}
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline">
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="button" onClick={() => start("apply")} autoFocus>
+            <Button type="button" disabled={reasons.apply !== null} onClick={() => start("apply")} autoFocus>
               <Rocket aria-hidden />
               {primary.kind === "update" ? "Update" : "Deploy"}
             </Button>

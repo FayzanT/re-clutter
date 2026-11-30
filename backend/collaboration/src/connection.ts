@@ -6,13 +6,17 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import type { WebSocket } from "ws";
 import { applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
-import { readSyncMessage, writeSyncStep1, writeUpdate } from "y-protocols/sync";
+import { messageYjsSyncStep1, readSyncMessage, writeSyncStep1, writeUpdate } from "y-protocols/sync";
+import * as Y from "yjs";
 import { CLOSE } from "./codes.ts";
 import type { Room } from "./rooms.ts";
 
 // The first number in every message says what kind it is.
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
+
+// How long a returning client may take to send its copy of a lost room.
+const PENDING_MS = 2000;
 
 // The longest wait Node allows for a timer, about 24 days.
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -24,8 +28,11 @@ export interface ConnectionUser {
 
 export interface ConnectionOptions {
   pingMs: number;
-  // Called once when the socket closes.
-  onClose: () => void;
+  // Called after each document message this client sent. Returns false when the
+  // room was dropped because of it.
+  onSync: () => boolean;
+  // Called once when the socket closes, with the close code.
+  onClose: (code: number) => void;
 }
 
 // Who owns a presence entry. Presence entries are keyed by a Yjs client id.
@@ -109,19 +116,42 @@ function checkPresence(update: Uint8Array, userId: string, owners: Map<number, O
   return claimed;
 }
 
+// Is this a client's first sync message, with a document filled by another room?
+// A new client's document is empty. A reconnecting one holds this room's fill.
+function copyOfAnotherRoom(data: Uint8Array, room: Room): boolean {
+  const decoder = decoding.createDecoder(data);
+  decoding.readVarUint(decoder); // The kind, already known.
+  if (decoding.readVarUint(decoder) !== messageYjsSyncStep1) return false;
+  const has = Y.decodeStateVector(decoding.readVarUint8Array(decoder));
+  return has.size > 0 && !has.has(room.fillId);
+}
+
 // Start serving one client that is already in the room.
 export function handleConnection(client: WebSocket, room: Room, user: ConnectionUser, options: ConnectionOptions): void {
   const state = stateOf(room);
 
+  // True once the client was refused: nothing more it sends is read.
+  let refused = false;
+
   const onMessage = (data: Uint8Array): void => {
+    if (refused) return;
     const decoder = decoding.createDecoder(data);
     const kind = decoding.readVarUint(decoder);
 
     if (kind === MESSAGE_SYNC) {
+      if (copyOfAnotherRoom(data, room)) {
+        refused = true;
+        client.close(CLOSE.roomReset, "room reset");
+        return;
+      }
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, MESSAGE_SYNC);
       // This applies the client's changes and writes our answer, if there is one.
       readSyncMessage(decoder, encoder, room.doc, client);
+      if (!options.onSync()) {
+        for (const each of [...room.clients]) (each as WebSocket).close(CLOSE.roomReset, "room reset");
+        return;
+      }
       // A length of 1 means there is only the message kind and no answer.
       if (encoding.length(encoder) > 1) send(client, encoding.toUint8Array(encoder));
       return;
@@ -175,12 +205,18 @@ export function handleConnection(client: WebSocket, room: Room, user: Connection
     expiryTimer = setTimeout(() => client.close(CLOSE.unauthorized, "sign-in expired"), wait);
   }
 
+  // A client that names a room it cannot bring back must not hold others up.
+  const pendingTimer = setTimeout(() => {
+    if (room.pending) client.close(CLOSE.roomReset, "room reset");
+  }, PENDING_MS);
+
   // Without this, a socket error would crash the service. "close" always follows.
   client.on("error", () => {});
 
-  client.on("close", () => {
+  client.on("close", (code) => {
     clearInterval(pingTimer);
     clearTimeout(expiryTimer);
+    clearTimeout(pendingTimer);
     // Remove this client's presence, so the others stop seeing them.
     const mine: number[] = [];
     for (const [id, owner] of state.owners) {
@@ -188,7 +224,7 @@ export function handleConnection(client: WebSocket, room: Room, user: Connection
     }
     room.clients.delete(client);
     removeAwarenessStates(room.awareness, mine, null);
-    options.onClose();
+    options.onClose(code);
   });
 
   // Start the sync. The client answers with what it has, and we send what it lacks.

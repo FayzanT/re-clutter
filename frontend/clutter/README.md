@@ -30,7 +30,7 @@ Without `NEXT_PUBLIC_ADAPTER_API_ENDPOINT`, A's screens work and B's screens say
 ```bash
 npx --prefix frontend/clutter tsc --noEmit -p frontend/clutter     # 0 errors
 npm --prefix frontend/clutter run lint                             # 0 errors, 3 warnings: isComplete and taskStatus unused in A's logs panel (LiveLogsTab), _orgId unused in useCreateDiagram
-(cd frontend/clutter && npx vitest run)                            # 54 files, 405 tests
+(cd frontend/clutter && npx vitest run)                            # 58 files, 477 tests
 NEXT_PUBLIC_API_ENDPOINT=http://localhost:8787 NEXT_PUBLIC_ADAPTER_API_ENDPOINT=http://localhost:8790 npm --prefix frontend/clutter run build   # 28 routes
 ```
 

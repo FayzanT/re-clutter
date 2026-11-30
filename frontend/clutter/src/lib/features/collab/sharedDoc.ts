@@ -5,7 +5,7 @@
 //
 //   nodes : node id -> Y.Map { kind, name, position: {x, y}, size: {width, height} (boxes only), fields: Y.Map }
 //   edges : edge id -> { source, target }
-//   meta  : { name, saved: { hash, by, at } }
+//   meta  : { name, saved: { hash, by, at }, room: { id, savedAt } }
 //
 // The service has its own copy of this reading and of the hash
 // (backend/collaboration/src/blocks.ts). The two must give the same results,
@@ -129,4 +129,10 @@ export function readSavedMark(ydoc: Y.Doc): SavedMark | null {
     by: typeof saved.by === "string" ? saved.by : null,
     at: typeof saved.at === "string" ? saved.at : null,
   };
+}
+
+// roomIdOf is the id the service gave the room when it filled it, or null.
+export function roomIdOf(ydoc: Y.Doc): number | null {
+  const room = ydoc.getMap(META).get("room");
+  return isRecord(room) && typeof room.id === "number" ? room.id : null;
 }
