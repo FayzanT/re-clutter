@@ -33,6 +33,21 @@ An independent reviewer tried to refute each version. Its last pass found nothin
 | Every template, plan to destroy, on LocalStack and DevStack | 12 of 12 |
 | Every page (2 widths, 2 themes); every button; every internal link | 84 loads, 0 problems; 123 named, 83 clicked; 35 answer |
 
+## Real clouds (AWS and VEXXHOST)
+
+Run on commit `b4a1e15`, from a laptop. Everything the scripts finished was destroyed.
+
+| Check | Result |
+| --- | --- |
+| Every template, plan to destroy | 11 of 11 |
+| Live changes on the split app | 28 of 28 |
+| Settings on AWS | 26 of 28. The save before growing a volume failed while the laptop was out of memory, and the volume check passed when run again. Turning bucket versions off ran, but the log check could not read it |
+| Settings on VEXXHOST | all pass, except turning internet access off under a public server, which Clutter rightly refuses with the reason |
+| Parallel runs, queue and limits; resize; one deployment over two AWS accounts | all pass |
+| One diagram in two AWS accounts | pass |
+
+**Found: stopping Clutter during a deploy can leave a server behind.** The laptop ran out of memory and Clutter was stopped while VEXXHOST was creating a server. At the next start the run was marked failed, as designed. But the server was never written to Terraform's state, so Destroy does not know it, and the network and firewall it uses cannot be deleted: Destroy waits 10 minutes and fails with "The run failed. Its log has the details." The way out is to delete that server in the cloud's own dashboard, then press Destroy again. Not fixed.
+
 ## Known limits
 
 - One machine only, at `http://localhost:3000`. Hosting the service is not built.
