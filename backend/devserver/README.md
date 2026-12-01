@@ -11,8 +11,8 @@ It runs the real, unchanged Lambdas from `backend/api`. Each one is built for th
 | Script | `npm run` name | Does |
 | --- | --- | --- |
 | `doctor.sh` | `doctor` | checks the tools, ports and disk, one line each, and prints the install command for this platform. It exits with 1 only when a required tool is missing or unusable |
-| `setup.sh` | `setup` | runs the doctor, then `npm ci` in `frontend/clutter` when its lock file changed. It runs `go mod download` and one build for every Go module under `backend/`. It pulls the Postgres image and checks `docker run`, and copies `frontend/clutter/.env.example` to `.env.local` when it is missing. It is safe to run again |
-| `dev.sh` | `dev`, `dev:backend`, `dev:frontend` | `dev` starts everything. `dev:backend` (`--backend-only`) starts Postgres, the gateway and B API without the website, and returns. `dev:frontend` (`--frontend-only`) runs only the website, the same way `dev` does, against that backend; Ctrl+C stops the website alone. `dev` and `dev:backend` take `-- --aws auto\|localstack\|real`, where B's AWS runs go (see [AWS on LocalStack](#aws-on-localstack)) |
+| `setup.sh` | `setup` | runs the doctor, then `npm ci` in `frontend/clutter` and in `backend/collaboration` when its lock file changed. It runs `go mod download` and one build for every Go module under `backend/`. It pulls the Postgres image and checks `docker run`, and copies `frontend/clutter/.env.example` to `.env.local` when it is missing. It is safe to run again |
+| `dev.sh` | `dev`, `dev:backend`, `dev:frontend` | `dev` starts everything. `dev:backend` (`--backend-only`) starts Postgres, the gateway, B API and the live sync service without the website, and returns. `dev:frontend` (`--frontend-only`) runs only the website, the same way `dev` does, against that backend; Ctrl+C stops the website alone. `dev` and `dev:backend` take `-- --aws auto\|localstack\|real`, where B's AWS runs go (see [AWS on LocalStack](#aws-on-localstack)) |
 | `seed-diagram.py` | `seed` | adds an organization with a fake linked AWS account, a project and an AWS diagram for the `/dev/login` user |
 | `smoke.sh` | `smoke` | calls every route and B's main paths (see [What works locally](#what-works-locally-and-what-only-works-in-aws)) |
 | `generated.sh` | `generated` | lists and validates generated Terraform (see [Generating Terraform locally](#generating-terraform-locally)) |
@@ -225,7 +225,7 @@ A server Clutter builds on DevStack gets its public address from DevStack's publ
 ### Add the connection in Clutter
 
 1. Start Clutter with `npm run dev` and sign in.
-2. Open Organization settings, then Connections, and choose OpenStack.
+2. Open **Connections** in the sidebar, **Connect a cloud**, **OpenStack**, then **I have my own OpenStack**.
 3. Fill in the form with the values `credential` printed: a name of your choice, the region (`RegionOne`), the auth URL (`http://<the VM's address>/identity/v3`), the application credential ID and the application credential secret.
 4. Choose Check and connect. B checks the credential with DevStack's Keystone.
 
@@ -281,7 +281,7 @@ A user never makes an IAM user or an access key for Clutter: linking needs an ad
 2. **(person) `npm run real-aws -- setup --admin-profile clutter-admin`.** It deploys `real-aws/dev-account.yaml` as the stack `clutter-dev-real-aws`, uploads the account-link template to its bucket, and writes `backend/devserver/real-aws.conf` (ignored by git; `real-aws.conf.example` shows its four settings, none of them secret). Then add the profile it prints to `~/.aws/config`. Leave `--region` at its default, `ca-central-1`: the link flow opens CloudFormation there. Deployments choose their own region on the connection form.
 3. **`npm run real-aws -- status`.** Success: one `ok` line for the profile acting as `ClutterAdapterRunnerRole`, and one for the template.
 4. **`npm run dev -- --aws real`** (plain `npm run dev` chooses real AWS too while `real-aws.conf` exists). Its `AWS:` line says `AWS runs build in REAL AWS accounts`. When the profile is missing from `~/.aws/config`, it stops with a message before the backend starts.
-5. **(person) Link the user's account,** as a user does: Connections, **Connect a cloud**, **Amazon Web Services**, then link a new account (the steps and the guide with screenshots are on that form). The link opens CloudFormation in the user's account, signed in as that account, with the template and its parameters filled in: tick the IAM acknowledgement, press **Create stack**, and when it shows `CREATE_COMPLETE` copy **RoleArn** from its **Outputs** tab, paste it under **2. Paste the role ARN**, and press **Link account**, then **Check and connect**. Success: `Connected … Clutter checked it and it works.`, which means B assumed the user's role with its external id. Use a new organization for real clouds: **Connect local AWS** (and a fake account linked during the LocalStack tour) is a made-up account that real AWS refuses.
+5. **(person) Link the user's account,** as a user does: Connections, **Connect a cloud**, **Amazon Web Services**, then link a new account (the steps and the guide with screenshots are on that form). The link opens CloudFormation in the user's account, signed in as that account, with the template and its parameters filled in: tick the IAM acknowledgement, press **Create stack**, and when it shows `CREATE_COMPLETE` copy **RoleArn** from its **Outputs** tab, paste it under **3. Paste the role ARN**, and press **Check and connect**. Success: `Connected … Clutter checked it and it works.`, which means B assumed the user's role with its external id. Use a new organization for real clouds: **Connect local AWS** (and a fake account linked during the LocalStack tour) is a made-up account that real AWS refuses.
 6. **Deploy,** check in the AWS console, and **Destroy**, as in the checks below.
 
 Back to LocalStack: `npm run localstack -- start`, then `npm run dev -- --aws localstack`. `real-aws.conf` stays for the next `npm run dev -- --aws real`.
@@ -305,9 +305,9 @@ Nothing to set up on this machine. The user's OpenStack project needs applicatio
 
 For each example deployed (Single server first, then Two-tier app and Full app on AWS, and Two-tier app on OpenStack):
 
-- **Clutter:** the badge says `Deployed` without a reload, **What was built** lists the results, and **Open** answers (a real server's page, or the API's sample answer).
+- **Clutter:** the badge says `Live` without a reload, **What was built** lists the results, and **Open** answers (a real server's page, or the API's sample answer).
 - **The cloud's own console:** EC2, VPC, S3, Lambda, DynamoDB and API Gateway in AWS, or Instances, Network Topology and Volumes in OpenStack, show the resources named with the deployment's id. In AWS, every IAM role Clutter made carries the permissions boundary, and CloudTrail shows the `AssumeRole` calls.
-- **Destroy:** `Destroy complete`, and the console shows nothing left.
+- **Destroy:** the badge says `Destroyed`, and the console shows nothing left.
 
 ## Without AWS
 

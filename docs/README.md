@@ -14,6 +14,7 @@ Each kind of fact has one owner. Change a fact at its owner, in the same change 
 | Running A and B locally (A2), with LocalStack for AWS and DevStack for OpenStack; the smoke test's results; what works locally and what only works in AWS | `backend/devserver/README.md` |
 | Backend layout, checks and their results, A's Go and shell lint, adding a Lambda | `backend/README.md` |
 | B's service (the adapter layer): its packages, `/v1` routes, settings, function code, how it runs locally and in the cloud, and its checks | `backend/adapter/README.md` |
+| The live sync service (several people editing one building-block diagram): rooms, close codes, settings and tests | `backend/collaboration/README.md` |
 | Which cloud logos and service icons the website may show, their sources and terms | `frontend/clutter/public/clouds/README.md` |
 | Frontend layout, run variants, checks and their results, browser results | `frontend/clutter/README.md` |
 | The generator's internals | `backend/api/terraform-engine/create/README.md` |

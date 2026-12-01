@@ -33,6 +33,7 @@ The cloud column says what is expected there. The test in § Testing A in the cl
 | Upload Lambda code or a playbook | stored on disk | real S3 |
 | Deploy and destroy from A's editor | does not run | the first real test happens here |
 | Deploy and destroy a building-block diagram through B | runs on the mock cloud, on DevStack for OpenStack, and on LocalStack for AWS (`backend/devserver/README.md`) | runs in the users' own clouds from the hosted service |
+| Live editing of one building-block diagram | works between browsers on one machine | not hosted yet: the service listens on this machine only and has no TLS |
 | Live deploy status, real deploy logs | does not run | runs with deploy |
 | Run Ansible on a server | does not run | runs, needs a real EC2 server |
 | `npm run smoke`, `npm run generated` | team tools | not available |

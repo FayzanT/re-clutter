@@ -140,7 +140,7 @@ A cannot:
 - **API:** 32 routes, one Lambda each. Two have no authorizer: `POST /log-in` and `GET /resources` (the static resource catalog, public on purpose).
 - **Lambdas:** 34 with a `main.go`, all wired in the platform Terraform: the 32 routes, the authorizer, and `ansible/run-task` (an SQS consumer).
 - **Database:** 11 tables (10 in `application-tables.sql`, plus `supported_resources` in the seed) and 2 enums, with row-level security on every table. `jobs` has no organization column. B's own tables are in `adapter-tables.sql` (`backend/adapter/README.md`).
-- **Frontend:** login, onboarding, the dashboard, projects, organization settings, the diagram editor and the AWS account page call the real API. The members page shows the member count and the signed-in member, because the backend has no member names or invites. The diagram editor calls `POST /terraform-engine` after each save. No page calls `GET /ansible/jobs`, the job logs route or `/user-information`. The website also holds B's screens (`frontend/clutter/README.md` § B's screens).
+- **Frontend:** login, onboarding, the dashboard, projects, organization settings, the diagram editor and Connections call the real API. The members page shows the member count and the signed-in member, because the backend has no member names or invites. The diagram editor calls `POST /terraform-engine` after each save. No page calls `GET /ansible/jobs`, the job logs route or `/user-information`. The website also holds B's screens (`frontend/clutter/README.md` § B's screens).
 
 ## The main flows
 
@@ -167,5 +167,5 @@ Everywhere a connector would need to reach. Behind a usable seam: the per-resour
 ## Repositories and branches
 
 - This clone's `origin` is `FayzanT/re-clutter`, a fork of the client's `Alberta2514640/clutter` (remote `upstream`). Work happens in the fork, and pull requests merge it into the client's repo.
-- `upstream` has 24 older branches. Every one is merged into `main` or holds an older copy of a file `main` rewrote later, with two exceptions: `dev` bumps `actions/checkout` to v6 in CI, and `database-seed` holds an abandoned DynamoDB seed script.
+- `upstream` has 23 older branches. Every one is merged into `main` or holds an older copy of a file `main` rewrote later, with two exceptions: `dev` bumps `actions/checkout` to v6 in CI, and `database-seed` holds an abandoned DynamoDB seed script.
 - CI: `docker-image.yml` builds the website's image on every pull request and push to `main`, with stand-in values, and pushes nothing. `checks.yml` is described in the root `CLAUDE.md` § Commands.

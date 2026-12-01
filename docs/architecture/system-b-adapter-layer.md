@@ -1,6 +1,6 @@
 # System B: the adapter layer
 
-This doc is the design. Status: `.claude/findings/NOW.md` § The order. Build order: `implementation-plan.md`. It follows the team's architecture plan (the figures and write-up in `docs/architecture/system-b-team-plan/`). It also follows the product decisions in ADR-013 to ADR-027. Those are B0 with users' own accounts, one diagram with many deployments, AWS as a B connector too, and one deployment split across clouds. Where a part is still later work (B1, B2, Patrii, TierHive, General's existing-servers connector, the sandbox connection), its section says so. The decisions it rests on are in `docs/decisions.md`. What exists today is `system-a-as-built.md`. The Patrii facts are in `docs/research/patricloud/2026-10-26-patricloud-research.md`.
+This doc is the design. Status: `.claude/findings/NOW.md` § The order. Build order: `implementation-plan.md`. It follows the team's architecture plan (the figures and write-up in `docs/architecture/system-b-team-plan/`). It also follows the product decisions in ADR-013 to ADR-028. Those are B0 with users' own accounts, one diagram with many deployments, AWS as a B connector too, and one deployment split across clouds. Where a part is still later work (B1, B2, Patrii, TierHive, General's existing-servers connector, the sandbox connection), its section says so. The decisions it rests on are in `docs/decisions.md`. What exists today is `system-a-as-built.md`. The Patrii facts are in `docs/research/patricloud/2026-10-26-patricloud-research.md`.
 
 ## The goal
 
@@ -25,7 +25,7 @@ This table owns the names. Other docs use them and point here.
 
 | Name | Means |
 | --- | --- |
-| **C** | the whole Clutter app. Today it is A + A2 + B; after A's AWS path retires (ADR-021) it is one service and one website |
+| **C** | the whole Clutter app. Today it is A + A2 + B; after A's AWS path retires (ADR-021) it is one service and one website, plus the live sync service |
 | **A** | Clutter as it exists today: the AWS system, complete and tested (`system-a-as-built.md`). It keeps serving existing AWS diagrams. |
 | **A2** | the local extension (`backend/devserver`): it runs A without AWS, and runs B beside it on a laptop. It wraps A and does not change it, except the local-only Link fake account button (ADR-011). For the team, not for users. |
 | **B** | the adapter layer, built beside A (Option 1, ADR-006). Its code is in `backend/adapter`, and its API is B API. "B" is the team's shorthand in plans and docs; paths, settings (`ADAPTER_*`) and code say "adapter". |
@@ -92,7 +92,7 @@ These are unavoidable and named here so that Option 1 does not drift into Option
 
 1. **The UI.** A Connections page for every cloud, a palette and forms read from connector manifests, and a deploy panel that lists the diagram's deployments. Existing AWS diagrams keep A's screens and calls; new diagrams call B.
 2. **Shared sign-in and the JWT authorizer.** Users sign in once. B verifies A's JWT.
-3. **The shared database.** Orgs, projects and diagrams stay A's tables. B adds tables for connections, credential references, deployments and runs. B reads A's linked AWS roles as AWS connections, so a user links an AWS account once.
+3. **The shared database.** Orgs, projects and diagrams stay A's tables. B adds tables for connections (each with its credential reference), deployments, runs, function code and placements. B reads A's linked AWS roles as AWS connections, so a user links an AWS account once.
 4. **A's security defects.** B inherits A's sign-in, its database and its membership check, so the defects in `.claude/findings/NOW.md` that sit on those paths are B's defects too. Fixing them is the main change to A's behaviour this plan requires (phase 0). Stage 1 also puts A's template loader and JWT check in `generic`, and makes the generator read the environment's region. It also replaces the Supabase webhook with an authenticated save-then-generate step. The open generation endpoint and the database's row-level security are the two defects that touch shared paths directly (`system-a-as-built.md` § What changed since the capstone).
 
 Any other change to A is a decision, recorded in `docs/decisions.md` before it is made.
@@ -113,7 +113,7 @@ The same B can be delivered three ways. They differ in who runs world 1 (§ Name
 | Connectors | ours | ours | ours, plus instance connectors the company writes |
 | Good for | most users | companies that will not hand their keys to an outside service | companies with in-house clouds |
 
-Order: B0 first, B1 when a customer asks for it, B2 only with a partner who supplies the details. For B1 and B2 to stay possible, B never assumes AWS S3 or Supabase. It takes any Postgres and any S3-compatible store from day one. A has Supabase-only parts (the `anon` role) that B does not copy. A2's local S3 already shows the S3 code working against a store that is not AWS.
+Order: B0 first, B1 when a customer asks for it, B2 only with a partner who supplies the details. For B1 and B2 to stay possible, B never assumes AWS S3 or Supabase. It takes any Postgres, and nothing in its design needs AWS's own S3, though its S3 settings name only AWS today. A has Supabase-only parts (the `anon` role) that B does not copy. A2's local S3 already shows the S3 code working against a store that is not AWS.
 
 ### Standard features, connectors and connections
 
@@ -126,14 +126,14 @@ Each connector declares, per standard feature, how it treats it. This is the cap
 | removed | the feature does not apply | d: no serverless functions |
 | new | something only this target or connection has | e: GPU node |
 
-Shared behaviour lives in the standard features. Differences live in the connector or the connection, never in the standard set. The UI hides what a target cannot do instead of failing at deploy time.
+Shared behaviour lives in the standard features. Differences live in the connector or the connection, never in the standard set. The UI marks what a target cannot do instead of failing at deploy time.
 
 The first building blocks, and what each first connector maps them to:
 
 | Building block | AWS connector | OpenStack connector (General) |
 | --- | --- | --- |
 | VM | EC2 instance (A's template; its AMI is fixed to Amazon Linux 2023 on x86, so image choice is new work). Its startup script is the instance's `user_data_base64`, set in B's override file. `user_data_replace_on_change` makes a changed script build a new instance | Nova server. With `public`, a floating IP is associated to the server's port (`openstack_networking_floatingip_v2` and `_associate_v2`; provider 3.x has no compute association), 30 seconds after the server is created (a `time_sleep`), because an OVN cloud (VEXXHOST, for example) never routes an address associated while the port is still coming up. The image is a deployment setting, matched by name prefix. Its startup script is the server's `user_data` (a change builds a new server) |
-| Network and subnet | new template: VPC split into a private and a public subnet, an internet gateway and route table for public VMs, and a NAT gateway for private VMs when the block's "Internet access for private servers" is on | Neutron network and subnet. With "Internet access for private servers" on, it joins the deployment's one router, whose gateway is the cloud's external network (a connection setting); off, it joins none, so it has no floating IPs either |
+| Network and subnet | new template: VPC split into a private and a public subnet, an internet gateway and route table for public VMs, and a NAT gateway for private VMs when the block's "Internet access for private servers" is on | Neutron network and subnet. With "Internet access for private servers" on, it joins the deployment's one router, whose gateway is the cloud's external network (a deployment setting); off, it joins none, so it has no floating IPs either |
 | Firewall rules | new template: security group (A's EC2 template has none) | security group and rules |
 | Block volume | new template: EBS volume and attachment | Cinder volume and attachment |
 | Bucket | S3 bucket (A's template) | removed (Swift later) |
@@ -159,10 +159,10 @@ A diagram is drawn once. Each place it runs is a **deployment**: the diagram, on
 
 - **Deploying to several clouds** means deploying each deployment. Each is an independent run; one failing does not undo another. One system spread over several clouds is one deployment with blocks placed on other clouds (§ Split deployments). Its run does undo a failed first build.
 - **The deploy panel shows a compatibility line per connection,** computed by the capability check: "Amazon Web Services: every block can be built here", "OpenStack: 1 block not supported (Function)". The user either removes the block from the diagram or **leaves it out of that deployment only** (a per-deployment exclusion, shown on the line). A deployment cannot start while an unsupported block is still included.
-- **Settings that differ per cloud** live on the deployment, not on the diagram: instance type on AWS, flavor and image on OpenStack, region on both.
+- **Settings that differ per cloud** live on the deployment, not on the diagram: instance type on AWS, flavor and image on OpenStack. The region is the connection's.
 - **Edges** between blocks mean the same everywhere they can: a VM attached to a network, a volume to a VM, a function allowed to read a bucket. Each connector turns an edge into its own wiring (an IAM policy on AWS, an attachment on OpenStack). An edge a target cannot express is reported like an unsupported block. An edge to an excluded block is dropped from that deployment with a note.
-- **Names and renames.** Inside the generated Terraform, each block is addressed by its node id, not its name, so renaming a block does not destroy and re-create it. Every cloud-side name (resource names, IAM role names) carries a short deployment prefix. So two deployments, or A and B, can share one cloud account without colliding.
-- **What a run deploys.** Each run records the diagram history version it was built from. So the run history says exactly what was deployed, and a later edit does not change what an earlier run claims.
+- **Names and renames.** Inside the generated Terraform, each block is addressed by its node id, not its name, so renaming a VM, network, firewall, volume or HTTP API does not destroy and re-create it. On AWS a bucket, function or table is named after its block, so renaming one replaces it (a replaced table or bucket loses what it holds). Every cloud-side name (resource names, IAM role names) carries a short deployment prefix. So two deployments, or A and B, can share one cloud account without colliding.
+- **What a run deploys.** Each run records the version of the saved diagram and the deployment's `config_version`, which counts changes to its settings, its left-out blocks, its placements and the code uploaded for a function it builds. So a later change shows as not deployed yet, and does not change what an earlier run claims.
 - **Deleting.** A connection with live deployments cannot be deleted until those deployments are destroyed. The same holds for a diagram, project or organization with live deployments: a database trigger refuses removing a live deployment by a cascade. Deleting a connection marks it as being deleted first, then deletes its secret, then its row, which removes its deployments that hold nothing. A delete that stops partway leaves the mark and the secret reference, so it can be finished later. No clean-up job for such leftovers, or for a removed deployment's state, exists yet (`.claude/findings/NOW.md` § The order, stage 3).
 - **Tenancy.** Every deployment action checks three things before anything runs. The caller is a member of the organization, the diagram belongs to that organization, and the connection belongs to the same organization.
 - **A diagram is A's or B's.** A building-block diagram carries a marker in its saved document (`engine: "blocks"`). A's generation step skips such diagrams, and A's editor never opens them. Diagrams without the marker are A's, unchanged.
@@ -179,7 +179,7 @@ One deployment can place each block on a different linked cloud of the same orga
 - Blocks move between clouds only while the deployment holds nothing (new or destroyed). Moving a block of a live deployment would leave its old cloud's state without it, so B answers 409 `deployment_live`. A placed cloud's settings may change while live, as the primary's may.
 - A connection that a live deployment places blocks on cannot be deleted, just as its primary cannot. A database trigger refuses removing such a placement by a cascade.
 
-Each cloud of the deployment is a **part**. A part's Terraform state is keyed by the deployment and the connection. The primary keeps the deployment's own id, so a deployment's state stays where it was before any block was placed. Every other part gets a fixed id derived from the deployment and the connection (`split.PartID`). Every part shares the deployment's name prefix. A part's graph is the whole diagram with every block of the other parts left out. So the capability check runs per block against its own cloud's manifest. The deployment's own exclusions still apply. Before a run, every part's connection is verified, and every part passes the capability check, its connector's `Validate` and its `CrossCheck`.
+Each cloud of the deployment is a **part**. A part's Terraform state is keyed by the deployment and the connection. The primary keeps the deployment's own id, so a deployment's state stays where it was before any block was placed. Every other part gets a fixed id derived from the deployment and the connection (`split.PartID`). Every part shares the deployment's name prefix. A part's graph is the whole diagram with every block of the other parts left out. So the capability check runs per block against its own cloud's manifest. The deployment's own exclusions still apply. Before any run, every part's connection is verified. Before a plan or a deploy, every part passes the capability check, its connector's `Validate` and its `CrossCheck`.
 
 **Cross-cloud edges.** An edge whose two blocks sit on different parts is one of two classes, owned once in `connectors.CrossClass`. Only a VM is a source across clouds, because only a VM takes values at first boot (cloud-init).
 
@@ -246,7 +246,7 @@ This is ADR-020's accepted trade-off. A long-lived key sits inside the user's VM
 - Each part runs as its own step, with its own run id, in its own isolated run task, with only its own cloud's credentials. The job runner asks the broker for one part's credentials just before that part's step. No step's environment ever holds two clouds' credentials.
 - If a part's apply fails and the deployment held nothing before the run (new or destroyed), the run destroys what this run built. It goes newest first and includes the failed part's partial build. The deployment keeps its status from before the run. The run's failure names the cloud that failed and says the rest was rolled back.
 - If the roll-back of a cloud fails too, the deployment is failed and the failure names both.
-- A live deployment is not rolled back, because destroying would remove what ran before the run. Instead the deployment is failed, and the failure says the clouds before it were updated.
+- A live deployment is not rolled back, because destroying would remove what ran before the run. Instead the deployment is failed (it keeps its status when the failing cloud never started), and the failure says the clouds before it were updated.
 - A destroy takes the parts in reverse order and destroys every part even when one fails.
 - A plan takes the parts in order too, and hands on the values each part's state already holds (a placeholder before the first apply).
 - Each run records where every cloud stands (`runs.parts`), so the deploy panel shows run progress per cloud.
@@ -265,19 +265,19 @@ This is ADR-020's accepted trade-off. A long-lived key sits inside the user's VM
 | Job runner | queues the job, tracks status and logs, as A does today |
 | Connector interface | the one contract every connector implements |
 | Connectors 1 … n | General's (OpenStack first, then more approved providers, then existing servers over SSH), AWS, and future targets (§ General) |
-| Shared Postgres and S3 | A's orgs, projects and diagrams, plus B's connection, credential reference, deployment and run tables |
+| Shared Postgres and S3 | A's orgs, projects and diagrams, plus B's connection, deployment, run, function code and placement tables |
 
 ### One deploy through B
 
 1. The user clicks Deploy on one or more of the diagram's deployments (for example Acme's OpenStack).
 2. B API sends the diagram to the translator.
-3. The translator builds the neutral graph and runs the capability check.
+3. The translator builds the neutral graph, and B API runs the capability check.
 4. The result comes back: OK, or the unsupported pieces.
-5. B API queues the job (status QUEUED).
+5. B API queues the job (status `queued`).
 6. The job runner checks the run first: the connection's credentials, the connection itself, the capability check and the connector's own rules.
 7. The connector renders the deployment's Terraform and hands it to the shared Terraform runner, which refuses dangerous Terraform before it plans.
-8. The runner starts a run task for the run: a child process on a laptop, a short-lived Fargate task in the cloud. The task runs `terraform plan` and `apply` against the target, with the deployment's state behind a lock (on disk locally, in S3 in the cloud).
-9. The target creates the VM, bucket and so on. The run task writes the log (secrets redacted) and the outputs. The job runner records the run and the deployment's status (COMPLETED, and the deployment live).
+8. The runner starts a run task for the run: a child process on a laptop, a short-lived Fargate task in the cloud. The task runs `terraform init`, then `plan`, `apply` or `destroy`, against the target, with the deployment's state behind a lock (on disk locally, in S3 in the cloud).
+9. The target creates the VM, bucket and so on. The run task writes the log and the outputs. The job runner removes secrets from the log and records the run and the deployment's status (`completed`, and the deployment `live`).
 10. The UI polls B for the run's status and log every 2 seconds while it is queued or running.
 
 ### The connector interface
@@ -298,11 +298,14 @@ type Connector interface {
 }
 ```
 
-Three more interfaces are optional. The core finds each by type assertion and never by the connector's id:
+Four more interfaces are optional. The core finds each by type assertion and never by the connector's id:
 
 ```go
 type Previewer interface {    // the deploy panel's Terraform preview, rendered without credentials
     Preview(ctx context.Context, g Graph, d Deployment) (map[string][]byte, error)
+}
+type Advisor interface {      // notes that do not stop a deploy: costs, a public VM nobody can reach
+    Advice(g Graph, d Deployment) []Problem
 }
 type Linker interface {       // accounts the organization linked outside B (AWS's CloudFormation roles)
     Linked(ctx context.Context, orgID string) ([]LinkedAccount, error)
@@ -313,7 +316,7 @@ type OptionLister interface { // the values the user's cloud offers for each dep
 }
 ```
 
-A fourth optional interface lets a connector's clouds be parts of a split deployment (§ Split deployments). Each method reads the part's cross-cloud edges from `Deployment.Cross`. Its exports are edges whose target is on this part. Its imports are edges whose source VM is on this part, with the values the earlier parts returned. `Validate` and `Preview` read it too.
+A fifth optional interface lets a connector's clouds be parts of a split deployment (§ Split deployments). Each method reads the part's cross-cloud edges from `Deployment.Cross`. Its exports are edges whose target is on this part. Its imports are edges whose source VM is on this part, with the values the earlier parts returned. `Validate` and `Preview` read it too.
 
 ```go
 type CrossCloud interface {   // a cloud that can be one part of a split deployment
@@ -337,7 +340,7 @@ How a connector does plan and apply is its own business, but most should share o
 
 The runner holds the keys to a user's cloud. So it is built so that a mistake or a hostile diagram reaches only that one run's cloud (ADR-017):
 
-- **One task per run.** Each run starts its own short-lived container with no database access and no secret-store access. A broker in B's API fetches that run's credentials and hands in only those: short-lived session keys for AWS, the one connection's token for others. A's runners, by contrast, share one task role that can assume every customer's role (an open defect in `.claude/findings/NOW.md` § Open defects in A). They do not hold the database string.
+- **One task per run.** Each run starts its own short-lived container with no database access and no secret-store access. A broker in B's API fetches that run's connection secret and hands in only what the run needs: for AWS the connector trades it for session keys that last an hour, for others it is the one connection's token. A's runners, by contrast, share one task role that can assume every customer's role (an open defect in `.claude/findings/NOW.md` § Open defects in A). They do not hold the database string.
 - **Only Clutter writes the Terraform.** B renders HCL from building blocks with its own templates; no user-written HCL reaches the runner. General supports only providers on an allow-list that Clutter maintains, not any provider a user names.
 - **Dangerous features are refused.** Rendered Terraform may not contain provisioners or the `external` and `http` data sources. The runner checks this before `plan`. `TF_LOG` is never set, so provider debug output cannot leak credentials into logs.
 - **Its own cluster.** B's run tasks do not share a cluster with A's, so A's `logs/live` cannot read them.
@@ -361,10 +364,10 @@ What each part replaces in A, for the day AWS moves into B (Option 3, later):
 ### Principles
 
 1. **Clutter's model is the contract.** Callers send intent; connectors turn it into each target's resources. A caller never sends an ARN, a Terraform block or a target's API path as the standard's vocabulary.
-2. **Every caller resolves to a member.** A service credential is a new way to mint an identity that still passes the one membership check (`CheckOrganizationMembershipPSQL`), never a bypass of it. Google sign-in stays one client of the same rule.
+2. **Every caller resolves to a member.** A service credential (not built yet) is a new way to mint an identity that still passes the one membership check (`CheckOrganizationMembershipPSQL`), never a bypass of it. Google sign-in stays one client of the same rule.
 3. **Compile and run are one authenticated sequence.** A public webhook that compiles, and a diagram save that does not (as in A), cannot be the contract.
-4. **B API is the only versioned surface.** `/v1`, one error envelope, one id style, an idempotency key on every create. Neither A nor Patrii has idempotency today, and Patrii's own changelog records a retried create starting duplicate billable servers.
-5. **One naming rule for every `/v1` route.** Paths use plural nouns. Ids go in the path, nested under their owner (`/v1/organizations/{org}/diagrams/{diagram}/deployments`). Paths hold no verbs except real actions (`.../verify`, a `POST` that starts a run). JSON and query strings use `snake_case`. Times are RFC 3339. There is one error shape, `{"error":{"code","message","problems"?}}`. A new major version comes only for a breaking change. A's own routes keep their shapes until they move into the adapter service (ADR-021) and are not a model for new routes.
+4. **B API is the only versioned surface.** `/v1`, one error envelope, one id style, an idempotency key on every create (not built yet). Neither A nor Patrii has idempotency today, and Patrii's own changelog records a retried create starting duplicate billable servers.
+5. **One naming rule for every `/v1` route.** Paths use plural nouns, except for a single sub-resource (`/code`, `/compatibility`, `/preview`). Ids go in the path, nested under their owner (`/v1/organizations/{org}/diagrams/{diagram}/deployments`). Paths hold no verbs except real actions (`.../verify`, a `POST` that starts a run). JSON and query strings use `snake_case`. Times are RFC 3339. There is one error shape, `{"error":{"code","message","problems"?}}`. A new major version comes only for a breaking change. A's own routes keep their shapes until they move into the adapter service (ADR-021) and are not a model for new routes.
 6. **A's trust boundary is not standardized.** The admin-sized customer role and the open compiler are fixed before any other product is invited in (stage 1; the role: ADR-027).
 
 ### The objects
@@ -377,7 +380,7 @@ What each part replaces in A, for the day AWS moves into B (Option 3, later):
 | Deployment | one diagram bound to one connection, with its settings, exclusions, placements on other connections, state per cloud and runs | none: a diagram has one implicit AWS deployment |
 | Target | a connector type (X), with its manifest | none: AWS is implicit |
 | Connection | one organization's configured setup of a target (I1 … In in the figures), with a credential reference and region | the AWS-named role table and its two-step CloudFormation link |
-| Run | validate, plan, apply or destroy of one deployment; one resource to poll, events to subscribe to | Terraform runs in `diagram_deployment_logs`, Ansible in `jobs`: two tables, polled logs, no events |
+| Run | plan, apply or destroy of one deployment; one resource to poll, and events to subscribe to (not built yet) | Terraform runs in `diagram_deployment_logs`, Ansible in `jobs`: two tables, polled logs, no events |
 | Catalog | the features a target accepts, read from its manifest | the seed table, the generator switch and the config panel: three lists that drift |
 
 Not in the standard until a handler exists: member invites and roles, token refresh and revoke, and diagram history (A writes it, never exposes it).
@@ -386,7 +389,7 @@ Not in the standard until a handler exists: member invites and roles, token refr
 
 To build in a user's cloud, Clutter needs that user's permission. A connector's `Credentials` method says what to ask for, and `VerifyConnection` proves it works before anything is saved. There are two kinds:
 
-- **Borrowed access**, the kind A uses for AWS. The user creates a role or identity in their cloud that trusts Clutter. Clutter asks the cloud for short-lived keys at each run. Nothing permanent is stored; the user revokes access by deleting the role.
+- **Borrowed access**, the kind A uses for AWS. The user creates a role or identity in their cloud that trusts Clutter. Clutter asks the cloud for short-lived keys at each run. Only the role's ARN and its external id are stored; the user revokes access by deleting the role.
 - **A stored token or key**, when the cloud offers nothing else: Clutter must keep it.
 
 | Target | The user supplies | Kind |
@@ -454,7 +457,7 @@ In B0 the container runs on AWS Fargate, the same service A's deployer uses. The
 General is not one cloud. It is a family of connectors that share one kit: one connector per approved Terraform provider, plus one for servers the user already has. It is built first (stage 4), because it needs no partner, and it is how most new clouds arrive later. Its scope is still open with the client (`.claude/findings/NOW.md` § Open questions). This section is the default.
 
 - **What the user sees.** The Connections page lists clouds by name: AWS, OpenStack, and more as they are approved (DigitalOcean next, then whatever users ask for), plus "Existing servers". "General" is the team's name for the family, not a word on a screen. The user picks a cloud, fills in its credential form, and gets a connection.
-- **One connector per approved provider.** Each registers with its own id (`general-openstack`, later `general-digitalocean`, and so on). Each has its own manifest, credential spec and verification call, because each provider builds different things and signs in differently. They share General's kit: the HCL renderer and escaping, the provider allow-list and version pins, and the shared Terraform runner. The kit also has a tool that turns a provider's schema (`terraform providers schema -json`: required, optional and sensitive fields) into a draft manifest.
+- **One connector per approved provider.** Each registers with its own id (`general-openstack`, later `general-digitalocean`, and so on). Each has its own manifest, credential spec and verification call, because each provider builds different things and signs in differently. Today they share escaping (`hclsafe`) and the Terraform runner, which refuses any provider that is not on the connector's own list. The HCL writer moves to a shared package with the second provider. A tool that turns a provider's schema (`terraform providers schema -json`: required, optional and sensitive fields) into a draft manifest is later work.
 - **Existing servers** (`general-ssh`): the connection is a list of hosts the user already has, reached over SSH (through a bastion where needed). The config runner runs Ansible against them. This is how a TierHive or Patrii server created by hand is used before those clouds have an API. It waits for the config runner, which is not chosen yet (`implementation-plan.md` § Stage 8 and later), so it comes after the first build.
 - **Why an allow-list, not any provider.** A provider is code that runs with the user's credentials inside Clutter's runner (§ Isolating the runner), so a user cannot name an arbitrary one.
 - **Adding a provider later** is a new General connector, not a change to B's core. To add one, pin the provider's version. Choose the resources to support, and map them to building blocks in the manifest. Write the credential spec and verification call. Pass the shared contract tests against a test account or a local emulator. Then add it to the allow-list. Big providers have hundreds of resources, and turning a raw schema into a usable canvas is the hard part. So each starts with a small chosen set. A comparable product, Brainboard, already turns diagrams into Terraform for a fixed set of large clouds.
@@ -487,7 +490,7 @@ AWS is in both systems (ADR-014). A stays as it is and keeps serving the AWS dia
 - The connector reuses A's customer template files (`*.tf.tmpl`), changed only by stage 1, so the AWS Terraform is not written twice.
 - B owns everything around them: the variable maps from building blocks, validation and escaping, the edge-to-IAM step, and API Gateway routes and integrations.
 - B also owns small override files where a template lacks an input (the EC2 template has no subnet or security group input).
-- A test renders A's files from disk and runs `terraform validate`, so a change to A's templates that breaks B fails in CI.
+- A test renders A's files from disk, so a change to A's templates that breaks B's rendering fails in CI. With `CLUTTER_TF_VALIDATE=1` it also runs `terraform validate`, which CI does not.
 - A's template-loading code sits in `generic/tftemplate` so both can import it, and a golden test keeps A's output byte-identical.
 - B has its own edge-to-IAM step on building blocks, because A's is typed on A's internal resource types.
 - It adds what A lacks (network, firewall, volume) as new templates.
@@ -530,7 +533,7 @@ When the AWS connector covers all five of A's resources and server setup, A's ow
 **The customer role.** What it allows is narrow but not airtight. The role (`client_side_terraform_deployer_role.yaml`, `RoleTemplateVersion` 10, its permissions in six managed policies, ADR-027) lists named actions only, and it may change or delete only what Clutter created:
 
 - Every resource a template renders carries the tag `ManagedBy` from its create request, through the provider's default tags (`Clutter`, or `Ansible` on A's instances).
-- Every create requires that tag in the request, and every change or delete requires it on the resource. No statement lets the role add it to a resource that lacks it.
+- Every create requires that tag in the request, and every change or delete requires it on the resource, with the limits below. No statement lets the role add it to a resource that lacks it.
 - So the account owner's own instances, networks, functions, tables and REST APIs stay out of reach, and so does an SSM shell on their instances.
 - Every role, instance profile and user Clutter creates sits under the `/clutter/` path and is tagged `ManagedBy = Clutter`.
 - Each role carries the roles' boundary the stack creates (`ClutterPermissionsBoundary-<UniqueId>`). It denies all of IAM and allows only Lambda logs, the reads that "reads" edges grant, and the SSM agent's actions.
@@ -539,6 +542,7 @@ When the AWS connector covers all five of A's resources and server setup, A's ow
 
 These limits remain:
 
+- The role can detach any Elastic IP in the account from its instance (ADR-027).
 - S3 buckets have no tag check. S3 checks a bucket's tags only when ABAC is switched on for that bucket, and the AWS provider 5.x cannot switch it on. Also, A's bucket names are the user's own. So the role can delete any empty bucket and change any bucket's tags, versioning and public access block. On buckets named with a deployment prefix (B's), it can also set or delete the bucket policy and delete objects, to empty a bucket whose "Delete files on destroy" field is on; on any other bucket it can never read or write an object, or set a bucket policy or ACL.
 - A new instance may use any subnet, security group, key pair or free network interface in the account. So the role can launch a tagged instance into the owner's network.
 - API Gateway gives method responses and integration responses no inherited tag, so the role can change them on any REST API. Such a change goes live only with a new deployment, which needs the tag.
@@ -561,13 +565,13 @@ The pages, in the order a new user meets them:
 | Project, then diagram | exists | each project has Diagrams, Deployments (every deployment of its diagrams, with its state) and Settings |
 | Editor: palette, canvas, config panel | AWS's five resources, lists hard-coded in three places | building blocks from the manifests; per-target settings on each deployment; "View as" each cloud; a "Get to your first deploy" checklist; a read-only view on phones |
 | Preview Terraform | exists for AWS | a code panel at the bottom of the editor, per deployment |
-| Deploy panel: deploy, destroy, live status, logs, outputs | AWS only | every deployment, with its compatibility line, one named state (Not deployed, Live, Failed, Destroyed and the running states) and one next action (Deploy, Update, Up to date, Deploy again, Destroy again after a failed destroy, or Show log while a run is going), and "What was built" |
+| Deploy panel: deploy, destroy, live status, logs, outputs | AWS only | every deployment, with its compatibility line, one named state (Not deployed, Live, Failed, Destroyed and the running states) and one next action (Deploy, Update, Up to date, Deploy again, Destroy again after a failed destroy, or Watch the log while a run is going), and "What was built" |
 | Run history | partly | per deployment: the latest run, the last successful deploy and the runs seen since the page opened |
-| Members and roles | a page with the member count and the signed-in member | real invites (needed before live collaboration) |
+| Members and roles | a page with the member count and the signed-in member | real invites (needed before a team can edit live) |
 | Live collaboration | not built | several people edit one building-block diagram at once (`backend/collaboration`, built by the other team on the stable diagram document, ADR-013). Local only so far: the service has no hosting or TLS |
 | Import from AWS | not built | read-only discovery that becomes a diagram (a should-have in the team's ENEL 500 Design Roadmap) |
 
-The finished demo goes like this. Sign in, and show the AWS and OpenStack connections as verified. Draw a VM, a network, a volume and a function. The OpenStack deployment flags the function, and the user leaves it out of that deployment. Deploy to AWS and to OpenStack, show the resources in each cloud's own console, and destroy both. Live collaboration and import from AWS join the demo when they exist.
+The finished demo goes like this. Sign in, and show the AWS and OpenStack connections as verified. Draw a VM, a network, a volume and a function. The OpenStack deployment flags the function, and the user leaves it out of that deployment. Deploy to AWS and to OpenStack, show the resources in each cloud's own console, and destroy both. Live editing can join the local demo now; import from AWS joins when it exists.
 
 ## What Clutter can do when this is done
 

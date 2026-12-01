@@ -10,7 +10,7 @@ The live sync service. It lets several signed-in users edit the same building-bl
 - The service calls A's `GET /diagram` with that token. A decides if the user may open the diagram.
 - The first user in a room gets the saved diagram. After that, every change is sent to everyone in the room.
 - The service has no JWT secret and no database access. It never saves. The editor's Save button does that.
-- A room is dropped 30 seconds after the last user leaves. Changes that were not saved are lost. If the last user chose "Leave without saving", it is dropped at once.
+- A room is dropped 30 seconds after the last user leaves. Changes that were not saved are lost, unless a browser that was in the room comes back with its copy (below). If the last user chose "Leave without saving", it is dropped at once.
 - A room is filled from the saved diagram only when it is made. If the diagram was saved another way meanwhile (by someone editing alone, or straight through A's API), the next person to join finds out: an empty room with nothing unsaved is filled again, and any other room shows "Unsaved changes" until someone in it saves, which replaces the other save.
 - A browser that was in a room names it when it reconnects (`room`, the id in `meta.room`). If the service lost that room (a restart, or everyone was away too long) and no other took its place, the room is made again from the browsers' own copies, so nothing unsaved is lost. If another room took its place, the old copy is refused and never merged: with nothing unsaved the editor joins the new room, otherwise it keeps its canvas and edits alone.
 - Only building-block diagrams work. Old AWS diagrams are refused.
@@ -107,7 +107,7 @@ A browser cannot read the HTTP status of a failed WebSocket. So the service open
 | 4429 | The room or the service is full |
 | 4500 | A's API could not be reached |
 
-The `y-websocket` client reconnects after every close. The editor must stop it on 4400, 4401, 4403 and 4404, and start with a new document (or edit alone) on 4409.
+The `y-websocket` client reconnects after every close. The editor must stop it on 4400, 4401, 4403, 4404 and 1009 (the standard code for a message over the limit), and start with a new document (or edit alone) on 4409.
 
 The editor closes with 4000 when its user leaves without saving.
 
@@ -127,7 +127,7 @@ meta  : { name, saved: { hash, by, at }, room: { id, savedAt } }
 
 ## Presence
 
-Each client can share who it is: `{ user: { id, name, color } }`. The service ignores presence where `user.id` is not the signed-in user. One user cannot change another user's presence.
+Each client can share who it is and whether its screen can save: `{ user: { id, name, color }, canSave }`. `canSave` is false on the read-only view of a small screen. The service ignores presence where `user.id` is not the signed-in user. One user cannot change another user's presence.
 
 ## Notes
 

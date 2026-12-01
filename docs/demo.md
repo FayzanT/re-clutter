@@ -152,6 +152,7 @@ Do not say the possibilities are endless. Say: "Eight blocks, combined as you ne
 | Problem | Do |
 | --- | --- |
 | A server's size goes down on VEXXHOST | OpenStack refuses a smaller disk, and the card says so. Destroy, change the size, and deploy again. On AWS, scaling down works. |
+| Anything is deploying | Never stop Clutter, let the laptop sleep or run it out of memory until the card says Live or Failed. A server being created at that moment can be left in the cloud, where Destroy cannot find it. |
 | A deploy takes long | Keep talking through steps 6:45 and 9:00 on another diagram; come back. |
 | The website does not open | Open it from the card, not from an old tab: a resized server on AWS gets a new address. On DevStack, run `npm run devstack -- route` again after this machine restarts. |
 | A real cloud refuses something | The card leads with the cloud's reason and a line of advice. Show it: it is part of the product. Then **Destroy**. |

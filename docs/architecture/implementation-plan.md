@@ -27,7 +27,7 @@ Left for the credentials: real AWS deploys by A, hosting world 1 (B on Fargate, 
 
 ## Stage 0: housekeeping
 
-Recorded the decisions (ADR-013 to ADR-017), checked the design, and listed the questions for the client (`.claude/findings/NOW.md` § What we need from the client). Done, except the pull request that brings the fork's `main` to the client's repo (NOW.md § The order).
+Recorded the decisions (ADR-013 to ADR-017), checked the design, and listed the questions for the client (`.claude/findings/NOW.md` § What we need from the client). Done, except the message to the client (NOW.md § The order).
 
 ## Stage 1: make A safe
 
@@ -47,7 +47,7 @@ VM, network, firewall and volume on `terraform-provider-openstack` `~> 3.4` (wit
 
 ## Stage 5: the AWS connector
 
-A's five templates through `generic/tftemplate`, three new templates (network, firewall, volume), B's own edge-to-IAM step and override files, and the CloudFormation template trusting B's runner role. A CI test renders A's files from disk and runs `terraform validate`. Done.
+A's five templates through `generic/tftemplate`, three new templates (network, firewall, volume), B's own edge-to-IAM step and override files, and the CloudFormation template trusting B's runner role. A CI test renders A's files from disk; with `CLUTTER_TF_VALIDATE=1`, which CI does not set, it also runs `terraform validate`. Done.
 
 ## Stage 6: the frontend and the whole flow
 
@@ -66,7 +66,7 @@ The platform Terraform holds B's part (`backend/infra/modules/adapter-service`):
 
 ## Stage 8 and later
 
-Patrii as an OpenStack connection when it opens; DigitalOcean as the second General connector; General's existing-servers mode (`general-ssh`) once the config runner is chosen; TierHive when it has an API; the optional Clutter sandbox connection; scoped keys on clouds other than AWS; B1, then B2; retiring A's own AWS flow. Blocks across clouds in one deployment (ADR-020) are already built, pulled forward as stage 6b. Live collaboration is another team's work, on the stable diagram document.
+Patrii as an OpenStack connection when it opens; DigitalOcean as the second General connector; General's existing-servers mode (`general-ssh`) once the config runner is chosen; TierHive when it has an API; the optional Clutter sandbox connection; scoped keys on clouds other than AWS; B1, then B2; retiring A's own AWS flow. Blocks across clouds in one deployment (ADR-020) are already built, pulled forward as stage 6b. Live collaboration, another team's work on the stable diagram document, is merged and runs locally; hosting its service (`backend/collaboration`) is not built and belongs with stage 7.
 
 ### Retiring A's AWS path
 
@@ -75,20 +75,20 @@ A's AWS-only machinery retires once B has proved itself on real AWS; what B shar
 1. **B covers what A's AWS path does:** function code upload and server setup at first boot. Both are built (stage 6b in `.claude/findings/NOW.md`).
 2. **B's AWS path passes on real AWS from the hosted service:** the stage 7 tests on the test account.
 3. **Remove A's AWS machinery in one change:** A's diagram editor and its AWS nodes, generation (`terraform-engine/create`, `files`), the command runner, code upload, A's log routes, the Ansible routes and queue, A's two Fargate runners and their images, and their routes in `backend/infra/main.tf` and A2's route table. Old AWS diagrams (none exist outside test data) are deleted or left read-only; no converter is built unless the client has real ones.
-4. **Keep what B uses:** log-in and the JWT, users, organizations, projects, diagram save and load, the CloudFormation account link and A's linked-role table, and the website shell.
+4. **Keep what B uses:** log-in and the JWT, users, organizations, projects, diagram save and load (the live sync service checks access through it), the CloudFormation account link and A's linked-role table, and the website shell.
 5. **Then build C (ADR-021):** move the kept routes into the adapter service under `/v1` and rename its folder for the whole server, point the website at `/v1` only, and delete API Gateway, the remaining Lambdas and A2's Lambda emulation, so Clutter has one backend, one API and one deploy path.
 
 ![C after A's AWS path retires: one service, one website, one deploy path](figures/clutter-c.png)
 
 ## What runs locally with stages 1 to 6
 
-`npm run dev` starts Postgres, A (through A2), B and the website; DevStack runs in its own VM. In the browser:
+`npm run dev` starts Postgres, A (through A2), B, the live sync service and the website; DevStack runs in its own VM. In the browser:
 
 1. Sign in.
 2. **Connections:** **Connect local AWS** (the fake account, on LocalStack) and **Connect local OpenStack** (this machine's DevStack); both show as verified.
 3. **New diagram:** drag in a VM, network, firewall, volume, bucket and function; drop the VM into the network's box, and link the rest with lines. Or start from one of the seven built-in examples.
-4. **Deploy panel:** "Amazon Web Services: every block can be built here"; "OpenStack: 2 blocks not supported (Bucket, Function)", which the user leaves out of that deployment.
-5. **Preview Terraform** for each deployment.
+4. **Deploy panel:** "Amazon Web Services: every block can be built here"; "OpenStack: 2 blocks not supported (Bucket, Function)", which the user leaves out of that deployment, or runs on the AWS connection.
+5. **Preview code** for each deployment.
 6. **Deploy to OpenStack:** live status and logs; the VM, network and volume appear in DevStack; **Destroy** removes them.
 7. **Deploy to AWS:** valid Terraform is rendered, and the run stops at the AWS call with a clear "needs a real AWS account" message. With LocalStack running (`npm run localstack -- start`), the run applies and destroys on LocalStack instead.
 8. Old AWS diagrams open in A's editor and work as before.

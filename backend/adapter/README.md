@@ -9,6 +9,7 @@ B is the adapter layer beside A (`docs/architecture/system-b-adapter-layer.md`).
 | `connectors` | the interface every target implements, its manifest and credential types, and the registry |
 | `connectors/contract` | the tests every connector must pass |
 | `connectors/mock` | a connector that builds nothing, for tests and local runs; a block named exactly `fail-me` fails its plan and apply on purpose, to try the failure path |
+| `connectors/aws`, `connectors/generalopenstack` | the two real connectors |
 | `internal/api` | the `/v1` routes |
 | `internal/auth` | sign-in middleware over `generic.VerifyUserJWT` |
 | `internal/translate` | the building-block diagram document and its translation to a graph |
@@ -19,6 +20,7 @@ B is the adapter layer beside A (`docs/architecture/system-b-adapter-layer.md`).
 | `internal/credentials` | the local encrypted store and the Secrets Manager store |
 | `internal/netguard` | the one list of network addresses B may connect to for a connection. It covers B API's own calls (the OpenStack connector's verification) and the run task's check of a run's hosts before Terraform starts |
 | `internal/config`, `internal/logstore` | the settings B reads at start-up; run logs on disk or in S3 |
+| `internal/s3name` | the one check of the S3 bucket names B accepts |
 | `internal/pgtest` | a throwaway Postgres container for the tests |
 | `internal/codestore` | uploaded function code: the upload check, and the disk and S3 stores |
 | `internal/store` | B's tables, from `backend/storage-sql/adapter-tables.sql` |
@@ -103,7 +105,7 @@ A function block's code is one zip per organization, diagram and block, uploaded
 | Limit | Refused |
 | --- | --- |
 | at most 50 MB (Lambda's limit for a direct zip upload) | 413, before the body is read when `Content-Length` says so, otherwise when the body passes the limit |
-| a `.zip` file name of at most 255 characters, with no folder | 422 `invalid_file_name` |
+| a `.zip` file name of at most 255 bytes, with no folder | 422 `invalid_file_name` |
 | content that is a zip archive with at least one file | 422 `invalid_code` |
 | no entry with an absolute path, a drive letter, a backslash, a control character or a `..` step. No link whose target leaves the zip's folder (a link inside it, such as `node_modules/.bin`, is fine) | 422 `invalid_code` |
 | at most 20,000 entries and 250 MB unpacked (Lambda's unpacked limit). B counts by unpacking each entry, so a header that understates a file's size does not pass | 422 `invalid_code` |
@@ -121,7 +123,7 @@ A VM block's `startup_script` field is a shell script the user writes, at most 1
 
 The examples with a web page (Web server, Two-tier app, Full app, Hybrid) serve it on port 80 with what the image has. Where the image has python3 and systemd, the page runs as the `clutter-web` systemd service, so it comes back after a restart (a size change restarts the server). On an image without systemd, such as cirros, the page starts once and does not come back after a restart.
 
-At start-up B applies `adapter-tables.sql`, fails any run a previous stop left queued or running, and logs `listening`. SIGINT or SIGTERM stops it within 30 seconds.
+At start-up B applies `adapter-tables.sql`, fails any run a previous stop left queued or running, and logs `listening`. SIGINT or SIGTERM stops it: runs in progress get 30 seconds to finish, then are interrupted, which can take up to 30 seconds more locally (150 in the cloud). A run cut off harder than that can leave a resource outside Terraform's state (`.claude/findings/NOW.md`, stage 3).
 
 ## In the cloud
 
