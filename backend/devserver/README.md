@@ -11,8 +11,8 @@ It runs the real, unchanged Lambdas from `backend/api`. Each one is built for th
 | Script | `npm run` name | Does |
 | --- | --- | --- |
 | `doctor.sh` | `doctor` | checks the tools, ports and disk, one line each, and prints the install command for this platform. It exits with 1 only when a required tool is missing or unusable |
-| `setup.sh` | `setup` | runs the doctor, then `npm ci` in `frontend/clutter` when its lock file changed. It runs `go mod download` and one build for every Go module under `backend/`. It pulls the Postgres image and checks `docker run`, and copies `frontend/clutter/.env.example` to `.env.local` when it is missing. It is safe to run again |
-| `dev.sh` | `dev`, `dev:backend`, `dev:frontend` | `dev` starts everything. `dev:backend` (`--backend-only`) starts Postgres, the gateway and B API without the website, and returns. `dev:frontend` (`--frontend-only`) runs only the website, the same way `dev` does, against that backend; Ctrl+C stops the website alone. `dev` and `dev:backend` take `-- --aws auto\|localstack\|real`, where B's AWS runs go (see [AWS on LocalStack](#aws-on-localstack)) |
+| `setup.sh` | `setup` | runs the doctor, then `npm ci` in `frontend/clutter` and in `backend/collaboration` when its lock file changed. It runs `go mod download` and one build for every Go module under `backend/`. It pulls the Postgres image and checks `docker run`, and copies `frontend/clutter/.env.example` to `.env.local` when it is missing. It is safe to run again |
+| `dev.sh` | `dev`, `dev:backend`, `dev:frontend` | `dev` starts everything. `dev:backend` (`--backend-only`) starts Postgres, the gateway, B API and the live sync service without the website, and returns. `dev:frontend` (`--frontend-only`) runs only the website, the same way `dev` does, against that backend; Ctrl+C stops the website alone. `dev` and `dev:backend` take `-- --aws auto\|localstack\|real`, where B's AWS runs go (see [AWS on LocalStack](#aws-on-localstack)) |
 | `seed-diagram.py` | `seed` | adds an organization with a fake linked AWS account, a project and an AWS diagram for the `/dev/login` user |
 | `smoke.sh` | `smoke` | calls every route and B's main paths (see [What works locally](#what-works-locally-and-what-only-works-in-aws)) |
 | `generated.sh` | `generated` | lists and validates generated Terraform (see [Generating Terraform locally](#generating-terraform-locally)) |
@@ -91,6 +91,10 @@ Read them in the editor with **Preview Terraform**. List them with `npm run gene
 Real Google sign-in works here while the capstone team's Google client still exists. The log-in Lambda runs unchanged. The gateway gives it the same `GOOGLE_CLIENT_ID` the frontend signs in with, so it accepts only tokens minted for Clutter. A test fails if the two ids drift apart. Each Google account is a separate local user, which is how to test two users. On a new machine use `/dev/login`: it needs no Google account, and the tests use it too. It creates a local user, `dev@clutter.localhost`. It signs a token with the same claims and algorithm as the log-in Lambda, using a secret that `dev.sh` generates. The real authorizer accepts that token.
 
 The frontend reads its API token from `localStorage` on its own origin, and the gateway on port 8787 cannot write it. So the gateway also runs a front door on `127.0.0.1:3000`. The front door serves `/dev/login` and passes every other request to the Next dev server on port 3100. `dev.sh` starts that server with `NEXT_PUBLIC_API_ENDPOINT=http://localhost:8787` (A) and `NEXT_PUBLIC_ADAPTER_API_ENDPOINT=http://localhost:8790` (B). So B's screens (the building-block editor, its deploy panel and the Connections page) call B directly. `/dev/login` sets the `clutter_token` cookie and the `google_data` localStorage entry, just as a real log-in does, then opens `/dashboard`.
+
+## Live sync locally
+
+`dev.sh` starts the live sync service (`backend/collaboration`) on `127.0.0.1:8791` after B API is up, and `stop.sh` stops it. It is optional. When Node or its packages are missing, or it does not start, Clutter starts without it and the start message's `Live sync:` line says why. `npm run setup` installs its packages. It gets no secret and no database address: it checks each connection through A's API with the user's own token. The website gets `NEXT_PUBLIC_COLLAB_URL=ws://localhost:8791` only while the service runs. Its log is `.state/collab.log`. Its settings, close codes and tests are in `backend/collaboration/README.md`.
 
 ## B API locally
 
@@ -221,7 +225,7 @@ A server Clutter builds on DevStack gets its public address from DevStack's publ
 ### Add the connection in Clutter
 
 1. Start Clutter with `npm run dev` and sign in.
-2. Open Organization settings, then Connections, and choose OpenStack.
+2. Open **Connections** in the sidebar, **Connect a cloud**, **OpenStack**, then **I have my own OpenStack**.
 3. Fill in the form with the values `credential` printed: a name of your choice, the region (`RegionOne`), the auth URL (`http://<the VM's address>/identity/v3`), the application credential ID and the application credential secret.
 4. Choose Check and connect. B checks the credential with DevStack's Keystone.
 
@@ -277,7 +281,7 @@ A user never makes an IAM user or an access key for Clutter: linking needs an ad
 2. **(person) `npm run real-aws -- setup --admin-profile clutter-admin`.** It deploys `real-aws/dev-account.yaml` as the stack `clutter-dev-real-aws`, uploads the account-link template to its bucket, and writes `backend/devserver/real-aws.conf` (ignored by git; `real-aws.conf.example` shows its four settings, none of them secret). Then add the profile it prints to `~/.aws/config`. Leave `--region` at its default, `ca-central-1`: the link flow opens CloudFormation there. Deployments choose their own region on the connection form.
 3. **`npm run real-aws -- status`.** Success: one `ok` line for the profile acting as `ClutterAdapterRunnerRole`, and one for the template.
 4. **`npm run dev -- --aws real`** (plain `npm run dev` chooses real AWS too while `real-aws.conf` exists). Its `AWS:` line says `AWS runs build in REAL AWS accounts`. When the profile is missing from `~/.aws/config`, it stops with a message before the backend starts.
-5. **(person) Link the user's account,** as a user does: Connections, **Connect a cloud**, **Amazon Web Services**, then link a new account (the steps and the guide with screenshots are on that form). The link opens CloudFormation in the user's account, signed in as that account, with the template and its parameters filled in: tick the IAM acknowledgement, press **Create stack**, and when it shows `CREATE_COMPLETE` copy **RoleArn** from its **Outputs** tab, paste it under **2. Paste the role ARN**, and press **Link account**, then **Check and connect**. Success: `Connected … Clutter checked it and it works.`, which means B assumed the user's role with its external id. Use a new organization for real clouds: **Connect local AWS** (and a fake account linked during the LocalStack tour) is a made-up account that real AWS refuses.
+5. **(person) Link the user's account,** as a user does: Connections, **Connect a cloud**, **Amazon Web Services**, then link a new account (the steps and the guide with screenshots are on that form). The link opens CloudFormation in the user's account, signed in as that account, with the template and its parameters filled in: tick the IAM acknowledgement, press **Create stack**, and when it shows `CREATE_COMPLETE` copy **RoleArn** from its **Outputs** tab, paste it under **3. Paste the role ARN**, and press **Check and connect**. Success: `Connected … Clutter checked it and it works.`, which means B assumed the user's role with its external id. Use a new organization for real clouds: **Connect local AWS** (and a fake account linked during the LocalStack tour) is a made-up account that real AWS refuses.
 6. **Deploy,** check in the AWS console, and **Destroy**, as in the checks below.
 
 Back to LocalStack: `npm run localstack -- start`, then `npm run dev -- --aws localstack`. `real-aws.conf` stays for the next `npm run dev -- --aws real`.
@@ -301,9 +305,9 @@ Nothing to set up on this machine. The user's OpenStack project needs applicatio
 
 For each example deployed (Single server first, then Two-tier app and Full app on AWS, and Two-tier app on OpenStack):
 
-- **Clutter:** the badge says `Deployed` without a reload, **What was built** lists the results, and **Open** answers (a real server's page, or the API's sample answer).
+- **Clutter:** the badge says `Live` without a reload, **What was built** lists the results, and **Open** answers (a real server's page, or the API's sample answer).
 - **The cloud's own console:** EC2, VPC, S3, Lambda, DynamoDB and API Gateway in AWS, or Instances, Network Topology and Volumes in OpenStack, show the resources named with the deployment's id. In AWS, every IAM role Clutter made carries the permissions boundary, and CloudTrail shows the `AssumeRole` calls.
-- **Destroy:** `Destroy complete`, and the console shows nothing left.
+- **Destroy:** the badge says `Destroyed`, and the console shows nothing left.
 
 ## Without AWS
 
@@ -324,7 +328,7 @@ Any other call is refused with a 403: ECS, SQS, STS, CloudWatch, any other bucke
 
 ## Guard rails
 
-One devserver runs per machine. Its ports (3000, 3100, 8787, 8790, 54329) and its Docker database are fixed, so two clones on one laptop share them. Separate laptops never collide; each generates its own secrets.
+One devserver runs per machine. Its ports (3000, 3100, 8787, 8790, 8791, 54329) and its Docker database are fixed, so two clones on one laptop share them. Separate laptops never collide; each generates its own secrets.
 
 The gateway and B API bind to loopback only. The gateway refuses a JWT secret that `dev.sh` did not generate (prefix `devserver-local-`). It refuses a Postgres that is not on loopback. Secrets, binaries, logs, the local S3 files and B's data live in `.state/`, which git ignores.
 

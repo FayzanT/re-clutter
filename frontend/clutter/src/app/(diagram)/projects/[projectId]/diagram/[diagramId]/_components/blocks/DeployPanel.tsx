@@ -11,6 +11,8 @@ import type { CatalogEntry } from "@/lib/features/catalog/types";
 import { useConnections } from "@/lib/features/connections/hooks";
 import type { BlockRef } from "@/lib/features/deployments/compatibility";
 import { useDiagramDeployments } from "@/lib/features/deployments/hooks";
+import { useOrgDeployments } from "@/lib/features/deployments/orgHooks";
+import { connectionUses } from "@/lib/features/deployments/placements";
 import { usePreferencesStore } from "@/lib/features/preferences/uiStore";
 import { Cloud } from "lucide-react";
 import { useState } from "react";
@@ -23,6 +25,7 @@ type Props = {
   // Why the diagram's organization cannot be found, or null while it is found
   // or still being looked up.
   organizationError: string | null;
+  projectId: string;
   diagramId: string;
   catalog: CatalogEntry[];
   // The blocks as last saved: B checks and runs the saved diagram.
@@ -50,6 +53,7 @@ export default function DeployPanel({
   token,
   organizationId,
   organizationError,
+  projectId,
   diagramId,
   catalog,
   savedBlocks,
@@ -64,6 +68,9 @@ export default function DeployPanel({
 }: Props) {
   const deploymentsQ = useDiagramDeployments(token, organizationId, diagramId);
   const connectionsQ = useConnections(token, organizationId);
+  // Only a default reads this (the connection a block is offered first), so
+  // the panel works the same while it loads and when it fails.
+  const projectQ = useOrgDeployments(token, organizationId, projectId);
   const firstCloud = usePreferencesStore((s) => s.firstCloud);
   const [connecting, setConnecting] = useState(false);
 
@@ -96,6 +103,7 @@ export default function DeployPanel({
 
   const deployments = deploymentsQ.data ?? [];
   const connections = connectionsQ.data ?? [];
+  const uses = connectionUses(projectQ.data ?? []);
   const used = new Set(deployments.map((d) => d.connection_id));
   const blockedReason = dirty ? "Save the diagram first. Deployments use the saved version." : null;
   const selected = deployments.find((d) => d.id === selectedId)?.id ?? deployments[0]?.id ?? null;
@@ -136,7 +144,7 @@ export default function DeployPanel({
         <p className="text-muted-foreground text-sm">
           {currentBlocks.length === 0
             ? "Add building blocks. Then add a deployment for each cloud it should run in."
-            : "No deployments yet. A deployment builds this diagram on one of your connections. Add one for each cloud it should run in."}
+            : "No deployments yet. A deployment builds this diagram on your connections. Add one to build it, or several for separate copies."}
         </p>
       ) : (
         <ul className="space-y-4">
@@ -150,6 +158,7 @@ export default function DeployPanel({
               entry={entryFor(catalog, d.connector)}
               catalog={catalog}
               connections={connections}
+              uses={uses}
               blocks={savedBlocks}
               blockTitle={blockTitle}
               webServers={webServers}
@@ -175,6 +184,7 @@ export default function DeployPanel({
           diagramId={diagramId}
           connections={connections}
           usedConnectionIds={used}
+          uses={uses}
           catalog={catalog}
           blocks={currentBlocks}
           blockTitle={blockTitle}

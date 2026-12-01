@@ -11,7 +11,7 @@ import { useCatalog } from "@/lib/features/catalog/hooks";
 import type { CatalogEntry } from "@/lib/features/catalog/types";
 import { BLANK_DIAGRAM_NAME, DIAGRAM_NAME_MAX, diagramNameError } from "@/lib/features/diagram/diagramName";
 import { useExamples } from "@/lib/features/examples/hooks";
-import type { Example } from "@/lib/features/examples/types";
+import { combosText, exampleCombos, type Example } from "@/lib/features/examples/types";
 import { usePreferencesStore } from "@/lib/features/preferences/uiStore";
 import { orderExamplesForCloud } from "@/lib/features/projects/exampleOrder";
 import { useStartDiagram } from "@/lib/features/projects/startDiagram";
@@ -19,27 +19,35 @@ import { cn } from "@/lib/utils";
 import { Loader2, Plus } from "lucide-react";
 import { NEW_DIAGRAM_QUERY } from "@/lib/features/projects/checklist";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { useProjectContext } from "../_contexts/ProjectContext";
 
 const CARD =
   "group surface-card surface-card-interactive focus-visible:ring-ring/50 flex h-full w-full flex-col p-4 text-left outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50";
 
-// The clouds an example fits: each alone, or, for a split example, all of
-// them together in one deployment.
+// The clouds an example fits: each alone, the first beside one it is shared
+// with, or, for a split example, all of them together in one deployment.
 function Clouds({ example, catalog }: { example: Example; catalog: CatalogEntry[] }) {
-  const together = (example.placements?.length ?? 0) > 0;
-  const looks = example.clouds.map((c) => cloudLookFor(catalog, c));
+  const combos = exampleCombos({ ...example, split: (example.placements?.length ?? 0) > 0 });
+  const together = combos.some((c) => c.length > 1);
   return (
     <span className="mt-auto flex flex-wrap items-center gap-1.5 pt-3">
-      <span className="sr-only">{together ? `Runs on ${looks.map((l) => l.title).join(" and ")} together` : `Runs on ${looks.map((l) => l.title).join(" or ")}`}</span>
-      {looks.map((l, i) => (
-        <span key={l.connector} className="flex items-center gap-1.5" aria-hidden>
-          {together && i > 0 && <span className="text-muted-foreground text-xs">+</span>}
-          <span className="bg-muted text-muted-foreground inline-flex items-center gap-1 rounded-full border py-0.5 pr-2 pl-1 text-[11px]">
-            <CloudLogo connector={l.connector} shortName={l.shortName} src={l.logoSrc} size={14} />
-            {l.shortName}
-          </span>
+      <span className="sr-only">{`Runs on ${combosText(combos, (c) => cloudLookFor(catalog, c).title)}`}</span>
+      {combos.map((combo, i) => (
+        <span key={combo.join("+")} className="text-muted-foreground flex items-center gap-1.5 text-xs" aria-hidden>
+          {together && i > 0 && <span>or</span>}
+          {combo.map((c, j) => {
+            const l = cloudLookFor(catalog, c);
+            return (
+              <Fragment key={c}>
+                {j > 0 && <span>+</span>}
+                <span className="bg-muted inline-flex items-center gap-1 rounded-full border py-0.5 pr-2 pl-1 text-[11px]">
+                  <CloudLogo connector={l.connector} shortName={l.shortName} src={l.logoSrc} size={14} />
+                  {l.shortName}
+                </span>
+              </Fragment>
+            );
+          })}
         </span>
       ))}
     </span>

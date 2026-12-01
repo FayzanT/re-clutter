@@ -163,6 +163,9 @@ describe("failureAdvice", () => {
     const cases: [string, RegExp][] = [
       [boxed("Error waiting for instance (8c2f) to become ready: unexpected state 'ERROR', wanted target 'ACTIVE'. last error: %!s(<nil>)"), /could not start the server/],
       [boxed("creating server: No valid host was found. There are not enough hosts available."), /could not start the server/],
+      [boxed("Error waiting for instance (c9e0) to resize: unexpected state 'ACTIVE', wanted target 'VERIFY_RESIZE'. last error: %!s(<nil>)"), /did not change the server's size/],
+      [boxed('Error resizing OpenStack server: Expected HTTP response code [201 202], but got 400 instead: {"badRequest": {"code": 400, "message": "Server disk was unable to be resized because: Resize to zero disk flavor is not allowed."}}'), /choose a flavor with a disk/],
+      [boxed('Error creating OpenStack server: got 403 instead: {"forbidden": {"code": 403, "message": "Only volume-backed servers are allowed for flavors with zero disk."}}'), /choose a flavor with a disk/],
       [boxed("Error extending volume: Bad request: resizing online is disabled"), /cannot grow a disk while it is attached/],
       [boxed("updating security_groups: Duplicate items in the list: 'web-fw'"), /refused a firewall change/],
       [boxed("creating EC2 Instance: operation error EC2: RunInstances, api error UnauthorizedOperation: You are not authorized"), /Update the account link's stack/],

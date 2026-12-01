@@ -61,7 +61,7 @@ It is never the first move, because it means adjusting and retesting all existin
 This zooms into the overall system once B exists, as a user sees it.
 
 - A diagram is drawn **once**, in the eight building blocks.
-- Each cloud it runs on is a **deployment**: the diagram, one **connection**, that cloud's settings, and its own Terraform state and runs. The deploy panel lists them, with a line saying whether each cloud can build everything ("every block can be built here"), or which blocks it leaves out. Each row has Preview Terraform, Plan, Deploy and Destroy, and shows the run's log.
+- Each cloud it runs on is a **deployment**: the diagram, one **connection**, that cloud's settings, and its own Terraform state and runs. The deploy panel lists them, with a line saying whether each cloud can build everything ("every block can be built here"), or which blocks it leaves out. Each row has Preview code, Plan, Deploy and Destroy, and shows the run's log.
 - A **split deployment** places some blocks on another of the organization's clouds. A VM can get another cloud's VM address, or read a bucket or table there with a scoped key that Clutter creates and deletes (ADR-020).
 - **Connections** belong to the organization and are linked once on the Connections page: an AWS account through the CloudFormation role, or an OpenStack application credential or `clouds.yaml` file (servers over SSH later), each verified before it is saved.
 - Diagrams made before B (AWS-only) keep opening in A's editor, unchanged; a diagram marked `engine: "blocks"` opens in B's editor.
@@ -71,7 +71,7 @@ There is no per-diagram "AWS or Custom" choice: deployments replace it. A diagra
 B can be delivered three ways, and the same connectors serve all three:
 
 - **B0, hosted adapter:** run by us as SaaS, like A. **Built first**, because it proves B with the least setup and support work.
-- **B1, self-hosted adapter:** a separate service people run themselves, with access to everything Clutter offers. Its connectors (1, 2, 3, 4 … n) are **entity connectors**, one per target type, written by us. It stays possible because B accepts any Postgres and any S3-compatible store.
+- **B1, self-hosted adapter:** a separate service people run themselves, with access to everything Clutter offers. Its connectors (1, 2, 3, 4 … n) are **entity connectors**, one per target type, written by us. It stays possible because B accepts any Postgres and is meant to accept any S3-compatible store (its S3 settings name only AWS today).
 - **B2, internal adapter:** the same adapter used inside a company. Its connectors become **instance connectors**, because each company builds or configures its own.
 
 The overall order of decisions is: choose among Options 1/2/3 (Option 1), then the delivery model (B0 first), and A stays as AWS either way (B's AWS connector reuses A's template files). Whether to do B2 at all is a separate decision: it needs information we do not have yet, namely how targets such as TierHive and PatriCloud work inside the companies that use them.
@@ -113,7 +113,7 @@ From the repo:
    - The **terraform-engine** reads the saved diagram and fills Go templates from S3 to produce `main.tf` and `outputs.tf`, generating IAM policies from the diagram's edges.
    - The **terraform-command-runner** starts one **Fargate terraform-deployer** task per run. That task assumes a role in the **customer's AWS account** (STS with an external ID, set up through a CloudFormation stack) and runs plan, apply or destroy. It holds no database string; it writes its status and logs to S3, and the API records the status.
    - **Ansible jobs** go through SQS (with a dead-letter queue) to the `ansible/run-task` Lambda, which starts a **Fargate ansible-runner** that uses SSM Run Command to configure EC2. It also holds no database string.
-   - The customer role changes only resources tagged `ManagedBy`, and every role and user it creates sits under a permissions boundary.
+   - The customer role changes only resources tagged `ManagedBy` (the limits are in `docs/architecture/system-b-adapter-layer.md`), and every role and user it creates sits under a permissions boundary.
 
 The amber parts in the diagram are the AWS-only path. B brings its own for new diagrams, on every cloud. A's open defects are in `.claude/findings/NOW.md` § Open defects in A.
 
@@ -132,12 +132,12 @@ This is B as built, delivered as B0 in the cloud:
    - **Terraform preview:** renders a deployment's Terraform without any credentials.
    - **Linked accounts:** lists the AWS accounts the organization linked in A, so an AWS account is linked once.
    - **Job runner:** queues each run (at most 3 per organization), tracks its status and keeps its log with credential values removed.
-   - **Credential broker:** fetches one run's credentials: short-lived AWS keys from STS, or the one connection's secret from Secrets Manager.
+   - **Credential broker:** fetches the one connection's secret from Secrets Manager; for AWS, the connector then gets keys from STS that last an hour.
    - **Run launcher:** checks the rendered HCL, uploads the run's files and one-hour keys to the S3 run bucket, and starts one Fargate run task.
-   - **Run task:** in its own run subnets, whose network ACL refuses private addresses; it has no role, no database and no secret store. It runs `terraform init` against the S3 state bucket (locked by an S3 lock file), then plan, apply or destroy, and writes its log, result and outputs back to S3. The job runner reads its status from there.
-   - **Connector interface:** validate, plan, apply and destroy, plus the optional preview, linked accounts, option lists and cross-cloud parts.
+   - **Run task:** in its own run subnets, whose network ACL refuses private addresses; it has no role, no database and no secret store. It runs `terraform init` against the S3 state bucket (locked by an S3 lock file), then plan, apply or destroy, and writes its log, result and outputs back to S3. The job runner reads the task's exit code from ECS, and its log and result from S3.
+   - **Connector interface:** validate, plan, apply and destroy, plus the optional preview, notes, linked accounts, option lists and cross-cloud parts.
    - **Connectors:** General's OpenStack, AWS (A's 5 templates plus network, firewall and volume) and the mock (local only); more General providers, PatriCloud and TierHive later.
-5. **Shared Postgres:** A's tables plus B's (connections, deployments, runs, function code, placements). OpenStack credentials and B's own secrets sit in Secrets Manager.
+5. **Shared Postgres:** A's tables plus B's (connections, deployments, runs, function code, placements). Each connection's credentials (for AWS, the role ARN and external id) and B's own secrets sit in Secrets Manager.
 
 Locally (A2), B runs on `127.0.0.1:8790`, each run is a child process, and state and logs sit in B's data folder.
 
@@ -154,15 +154,15 @@ Steps 1 to 3 are A's editor (older AWS diagrams); steps 4 to 15 are B's editor (
 3. The generator writes `main.tf` and `outputs.tf` to S3; A's own runner deploys them.
 4. The user saves the diagram. It is marked `engine: "blocks"`, so A's generator skips it.
 5. The deploy panel asks B API for each deployment's compatibility. B API checks that the user is a member, and that the diagram and the connection belong to the organization, then runs the translator, the capability check and the connector's `Validate`. The answer is "every block can be built here", or what cannot.
-6. Preview Terraform shows the files, rendered without credentials.
-7. Plan, Deploy or Destroy starts a run (status QUEUED), at most 3 per organization and 1 per deployment.
-8. The job runner marks it RUNNING. The broker fetches only this run's keys; the connector verifies the connection, renders the Terraform, and B refuses anything unsafe in it.
+6. Preview code shows the files, rendered without credentials.
+7. Plan, Deploy or Destroy starts a run (status `queued`), at most 3 per organization and 1 per deployment.
+8. The job runner marks it `running`. The broker fetches only this run's keys; the connector verifies the connection, renders the Terraform, and B refuses anything unsafe in it.
 9. B uploads the run's files and one-hour keys to the S3 run bucket.
 10. B starts one Fargate run task.
 11. The task runs `terraform init` (state in S3, locked), then plan or apply against the user's cloud.
 12. The cloud returns the resources and their IDs.
 13. The task writes its log, result and outputs to S3.
-14. The job runner reads the status through S3, keeps the log with credential values removed, deletes the run's objects, and marks the run COMPLETED (or FAILED).
+14. The job runner reads the exit code from ECS and the rest from S3, keeps the log with credential values removed, deletes the run's objects, and marks the run `completed` (or `failed`).
 15. The deploy panel polls the run and its log.
 
 A split deployment repeats steps 8 to 14 once per cloud, in dependency order, each in its own task with only that cloud's keys.

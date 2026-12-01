@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costLines, deployLine, destroyLine } from "./confirm";
+import { costLines, deployLine, destroyLine, updateLine } from "./confirm";
 import type { Placement } from "./types";
 
 const TITLES: Record<string, string> = { vm: "VM", network: "Network", firewall: "Firewall", bucket: "Bucket" };
@@ -28,6 +28,18 @@ describe("deployLine", () => {
   it("leaves out the left-out blocks, and a cloud left with nothing", () => {
     expect(deployLine({ id: "c-os", name: "devstack" }, [aws], blocks, ["files"], titleOf)).toBe("Builds 1 server, 1 network and 1 firewall on devstack.");
     expect(deployLine({ id: "c-os", name: "devstack" }, null, blocks, blocks.map((b) => b.id), titleOf)).toBe("Nothing to build.");
+  });
+});
+
+describe("updateLine", () => {
+  it("says what the deployment holds afterwards, not that it builds it all again", () => {
+    expect(updateLine({ id: "c-os", name: "devstack" }, [aws], blocks, [], titleOf)).toBe(
+      "Updates this deployment to 1 server, 1 network and 1 firewall on devstack, and 1 bucket on Local AWS. Only what changed since the last deploy is updated.",
+    );
+  });
+
+  it("says only that there is nothing to build when every block is left out", () => {
+    expect(updateLine({ id: "c-os", name: "lab" }, null, blocks, blocks.map((b) => b.id), titleOf)).toBe("Nothing to build.");
   });
 });
 

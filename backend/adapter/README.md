@@ -9,6 +9,7 @@ B is the adapter layer beside A (`docs/architecture/system-b-adapter-layer.md`).
 | `connectors` | the interface every target implements, its manifest and credential types, and the registry |
 | `connectors/contract` | the tests every connector must pass |
 | `connectors/mock` | a connector that builds nothing, for tests and local runs; a block named exactly `fail-me` fails its plan and apply on purpose, to try the failure path |
+| `connectors/aws`, `connectors/generalopenstack` | the two real connectors |
 | `internal/api` | the `/v1` routes |
 | `internal/auth` | sign-in middleware over `generic.VerifyUserJWT` |
 | `internal/translate` | the building-block diagram document and its translation to a graph |
@@ -19,6 +20,7 @@ B is the adapter layer beside A (`docs/architecture/system-b-adapter-layer.md`).
 | `internal/credentials` | the local encrypted store and the Secrets Manager store |
 | `internal/netguard` | the one list of network addresses B may connect to for a connection. It covers B API's own calls (the OpenStack connector's verification) and the run task's check of a run's hosts before Terraform starts |
 | `internal/config`, `internal/logstore` | the settings B reads at start-up; run logs on disk or in S3 |
+| `internal/s3name` | the one check of the S3 bucket names B accepts |
 | `internal/pgtest` | a throwaway Postgres container for the tests |
 | `internal/codestore` | uploaded function code: the upload check, and the disk and S3 stores |
 | `internal/store` | B's tables, from `backend/storage-sql/adapter-tables.sql` |
@@ -31,14 +33,14 @@ All `/v1` routes need the `Authorization` header with the JWT A's log-in issues 
 | --- | --- |
 | `GET /healthz` | 200 when the database answers |
 | `GET /v1/catalog` | every connector's manifest and credential spec |
-| `GET /v1/examples` | the built-in example diagrams (`internal/examples`, one embedded JSON file each): id, name, level, one-line description, the clouds it fits (only those this build offers) and, for a split example, which blocks go on which cloud, with the building-block document |
+| `GET /v1/examples` | the built-in example diagrams (`internal/examples`, one embedded JSON file each): id, name, level, one-line description, the clouds it fits (only those this build offers), the clouds that build part of it beside the first of those (`shared_with`) and, for a split example, which blocks go on which cloud, with the building-block document |
 | `GET`, `POST /v1/organizations/{org}/connections` | list, or verify and create from `{"connector", "name", "region"}` plus either `"credentials"` or `"linked_id"` (a linked account of the caller's organization). B reads the linked account's secret itself, so it never passes through the browser. A connector whose credential spec is `linked_only` (the catalog says so; AWS is one) takes only `"linked_id"`. Pasted credentials are refused with 400 `linked_only`, because an AWS external id is in the stack link every member of the organization sees (ADR-019) |
 | `POST /v1/organizations/{org}/connections/{id}/verify` | check the credentials again |
 | `GET /v1/organizations/{org}/connections/{id}/options` | `{"settings": {"<setting>": [{"value", "label"}]}, "suggested": {"<setting>": "<value>"}}`: the values the connection's cloud offers for the connector's deployment settings, so the deploy panel shows lists (§ Option lists). 502 `options_failed` with the cloud's reason when nothing could be listed, 501 `no_options` for a connector without lists |
 | `DELETE /v1/organizations/{org}/connections/{id}` | delete, refused with 409 while a deployment on it, or one that places blocks on it, is live. Every answer for a connection carries `diagrams`, how many diagrams deploy to it (as its own or through a placement), whose deployments a delete removes |
 | `POST /v1/organizations/{org}/diagrams/{diagram}/deployments` | bind the building-block diagram in the path to a connection: `{"connection_id", "settings"?, "exclusions"?, "placements"?}`. Each placement is `{"connection_id", "node_ids", "settings"?}`: those blocks run on another connection of the organization, with that cloud's settings (`docs/architecture/system-b-adapter-layer.md` § Split deployments). Another organization's connection, as primary or placement, is 404, and nothing is made. The answer is 422 `invalid_placements` for the primary itself, a connection named twice, a placement with no block, a block placed twice, or more than 8. It is 422 `unknown_block` for a block not in the saved diagram, and 422 `invalid_settings` for a placed cloud's setting its manifest does not take. Every answer for a deployment carries its `placements` (`connection_id`, `connection_name`, `connector`, `region`, `node_ids`, `settings`) |
 | `GET /v1/organizations/{org}/connectors/{connector}/linked-accounts` | the accounts the organization already linked outside B, by name only, for a connector that offers them (`connectors.Linker`; the catalog marks it `has_linked_accounts`). 501 for any other connector. For AWS, these are the roles linked through A's CloudFormation flow |
-| `GET /v1/organizations/{org}/diagrams/{diagram}/deployments` | one diagram's deployments, oldest first, each with its connection's name, its latest run (`latest_run`, or null), its latest completed apply (`last_apply`, or null) and the saved diagram's version (`diagram_version`). A `diagram_version` newer than `last_apply.diagram_version` means the diagram has changes not deployed yet. Every answer for a deployment carries `config_version`, which counts the changes to its own settings, left-out blocks and placements, and every run carries the `config_version` it was built from (null for a run from before B recorded it). A `config_version` past `last_apply.config_version` means the deployment's settings have changes not deployed yet; a null there counts as 0, where every deployment's count started |
+| `GET /v1/organizations/{org}/diagrams/{diagram}/deployments` | one diagram's deployments, oldest first, each with its connection's name, its latest run (`latest_run`, or null), its latest completed apply (`last_apply`, or null) and the saved diagram's version (`diagram_version`). A `diagram_version` newer than `last_apply.diagram_version` means the diagram has changes not deployed yet. Every answer for a deployment carries `config_version`, which counts the changes to its own settings, left-out blocks, placements and the code uploaded for a function it builds, and every run carries the `config_version` it was built from (null for a run from before B recorded it). A `config_version` past `last_apply.config_version` means the deployment's settings or code have changes not deployed yet; a null there counts as 0, where every deployment's count started |
 | `GET /v1/organizations/{org}/diagrams/{diagram}/code` | the code uploaded for the diagram's function blocks: `{"items": [{"node_id", "file_name", "size", "sha256", "uploaded_at"}]}` (§ Function code) |
 | `PUT /v1/organizations/{org}/diagrams/{diagram}/code/{node}?file_name=<name>.zip` | the request body is the block's new code, a zip; answered with 200 and the item. Refused with 422 `unknown_block` for a block not in the saved diagram, 422 `not_a_function` for any other block, and 422 `invalid_file_name`. Refused with 415 `not_zip` for a `Content-Type` other than `application/zip`, `application/x-zip-compressed` or `application/octet-stream`. Refused with 413 `too_large` over 50 MB, and with 422 `invalid_code` (with the reason) for content that is not a safe zip |
 | `DELETE /v1/organizations/{org}/diagrams/{diagram}/code/{node}` | remove the block's code (204; 404 when it has none), so the function deploys with Clutter's sample code again |
@@ -68,6 +70,7 @@ For OpenStack:
 - OpenStack suggests a value only where a DevStack default is missing.
 - Image: an active Ubuntu image built for x86_64 that is not a Kubernetes image. LTS comes first, then the newest release, then the newest upload.
 - Each flavor setting: the smallest flavor with at least 1, 2 or 4 GB of RAM (small, medium, large). One with a local disk comes first, then fewer vCPUs. Each size then takes a bigger flavor than the size below when the cloud offers one that boots the same way, so on VEXXHOST small and medium do not share one flavor.
+- A flavor without a disk is listed last and says so. It is not left out, because a cloud's policy can allow it.
 - External network: the cloud's only external network, when it has exactly one.
 
 ## Running it
@@ -102,7 +105,7 @@ A function block's code is one zip per organization, diagram and block, uploaded
 | Limit | Refused |
 | --- | --- |
 | at most 50 MB (Lambda's limit for a direct zip upload) | 413, before the body is read when `Content-Length` says so, otherwise when the body passes the limit |
-| a `.zip` file name of at most 255 characters, with no folder | 422 `invalid_file_name` |
+| a `.zip` file name of at most 255 bytes, with no folder | 422 `invalid_file_name` |
 | content that is a zip archive with at least one file | 422 `invalid_code` |
 | no entry with an absolute path, a drive letter, a backslash, a control character or a `..` step. No link whose target leaves the zip's folder (a link inside it, such as `node_modules/.bin`, is fine) | 422 `invalid_code` |
 | at most 20,000 entries and 250 MB unpacked (Lambda's unpacked limit). B counts by unpacking each entry, so a header that understates a file's size does not pass | 422 `invalid_code` |
@@ -120,7 +123,7 @@ A VM block's `startup_script` field is a shell script the user writes, at most 1
 
 The examples with a web page (Web server, Two-tier app, Full app, Hybrid) serve it on port 80 with what the image has. Where the image has python3 and systemd, the page runs as the `clutter-web` systemd service, so it comes back after a restart (a size change restarts the server). On an image without systemd, such as cirros, the page starts once and does not come back after a restart.
 
-At start-up B applies `adapter-tables.sql`, fails any run a previous stop left queued or running, and logs `listening`. SIGINT or SIGTERM stops it within 30 seconds.
+At start-up B applies `adapter-tables.sql`, fails any run a previous stop left queued or running, and logs `listening`. SIGINT or SIGTERM stops it: runs in progress get 30 seconds to finish, then are interrupted, which can take up to 30 seconds more locally (150 in the cloud). A run cut off harder than that can leave a resource outside Terraform's state (`.claude/findings/NOW.md`, stage 3).
 
 ## In the cloud
 

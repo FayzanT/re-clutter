@@ -93,6 +93,7 @@ One hosted product. A user signs in, links the clouds they already have on the C
 | Link an AWS account (a CloudFormation link creates a role) | A's account-link routes; B reads those links as AWS connections | `system-a-as-built.md` § The main flows |
 | The Connections page: link any cloud, verified before it is saved | B's `/v1` connections routes and B's screens | `system-b-adapter-layer.md` § The Connections page |
 | The building-block editor | B's screens in `frontend/clutter`, for diagrams marked `engine: "blocks"` | `frontend/clutter/README.md` § B's screens |
+| Live editing: several people in one building-block diagram (local only) | `backend/collaboration` and `frontend/clutter/src/lib/features/collab` | `backend/collaboration/README.md` |
 | A's AWS editor, for older AWS diagrams | `frontend/clutter`, with generation in `backend/api/terraform-engine/create` | `system-a-as-built.md` |
 | Deployments, the capability check and the deploy panel | B's service and B's screens | `system-b-adapter-layer.md` § One diagram, many deployments |
 | One deployment split across clouds, with scoped keys | B's service (ADR-020) | `system-b-adapter-layer.md` § Split deployments |
@@ -123,6 +124,7 @@ AWS terms you will meet in A: Lambda (a function AWS runs on request), API Gatew
 ```text
 backend/
   adapter/          B, the adapter layer: its API (cmd/api), run task (cmd/runtask), connectors and images
+  collaboration/    the live sync service (Node): several users edit one building-block diagram together
   api/              A's Go Lambdas, one folder per route; generic/ is shared code (B imports it too)
     terraform-engine/create/   A's generator: diagram JSON to Terraform
   infra/            Terraform that deploys Clutter itself (A, B and the website) into Clutter's AWS account
@@ -146,13 +148,14 @@ docs/
     environments.md            local vs cloud: what differs and what each needs
     figures/                   clutter-worlds.png, clutter-c.png and the editor screenshot (PNGs; no sources kept)
     system-b-team-plan/        the team's own B plan: figures, PDF and the written explanation
-  reports/          dated test reports (PDF)
+  reports/          dated test reports (PDF or Markdown)
   decisions.md      every decision and why (ADR-001 onward; ADR means architecture decision record)
   research/
     patricloud/     dated research on Patrii Cloud (and a second research run)
     tierhive/       dated research on TierHive
     openstack/      DevStack on a laptop, and one diagram rendered for two clouds
     aws/            LocalStack, an AWS stand-in on a laptop
+    website/        the UX research behind the redesign
   old-capstone/     the previous capstone team's final report (PDF and markdown) and backend tutorial
 test-suites/        the team's test plan: the index of every suite, run-all.sh and the platform check
 deliverables/       the team's course deliverables (slides)
@@ -174,7 +177,7 @@ There are two kinds of Terraform here. `backend/infra` deploys Clutter itself. T
 | macOS (tested) or Linux; Windows only through WSL (untested) | | |
 | Git and GitHub CLI (`gh`) | any recent | clone, branches, pull requests |
 | Go | the `go` line of the `go.mod` files (1.25.3) or newer. Go 1.21 or newer downloads that version by itself, unless `GOTOOLCHAIN=local` (Fedora's packaged Go sets it) | the backend |
-| Node.js with npm | the version in `.nvmrc` (22) or newer; CI uses 22 | the frontend. Use npm |
+| Node.js with npm | the version in `.nvmrc` (22) or newer, and 22.18 or newer for live sync; CI uses 22 | the frontend and the live sync service. Use npm |
 | Docker, running, with its compose plugin | any recent | the local database. On macOS, Docker Desktop (`brew install docker` is only the CLI and is not enough). On Linux, Docker Engine, and your user in the `docker` group |
 | curl, openssl | macOS has them | the local run scripts |
 | python3 | macOS has it with Apple's command line tools | `npm run seed` |
@@ -208,11 +211,11 @@ We work in a fork (`origin`). [How we work](#how-we-work) says where pull reques
 git remote add upstream https://github.com/Alberta2514640/clutter
 ```
 
-`npm run setup` runs the doctor, then `npm ci` for the frontend, which reads `frontend/clutter/package-lock.json` and fills `frontend/clutter/node_modules` at exact versions (it does not install Node itself). It downloads every Go module's dependencies, pinned by each `go.sum`, and builds each module once so the first `npm run dev` is quicker; you do not run `go get` by hand. It pulls the pinned Postgres image, and copies `frontend/clutter/.env.example` to `.env.local` when that file does not exist. A second run skips what is done.
+`npm run setup` runs the doctor, then `npm ci` for the frontend and for `backend/collaboration`. The frontend's reads `frontend/clutter/package-lock.json` and fills `frontend/clutter/node_modules` at exact versions (it does not install Node itself). It downloads every Go module's dependencies, pinned by each `go.sum`, and builds each module once so the first `npm run dev` is quicker; you do not run `go get` by hand. It pulls the pinned Postgres image, and copies `frontend/clutter/.env.example` to `.env.local` when that file does not exist. A second run skips what is done.
 
 ### 3. Check that everything builds
 
-Run from the repo root. These are the checks GitHub runs on every pull request (`.github/workflows/checks.yml`), in the same form.
+Run from the repo root. These are the checks GitHub runs on every pull request (`.github/workflows/checks.yml`).
 
 ```bash
 go -C backend/api build ./...
@@ -222,6 +225,7 @@ go -C backend/devserver vet ./...     # A2, the local run tool
 go -C backend/devserver test ./...
 go -C backend/adapter vet ./...       # B
 go -C backend/adapter test ./...
+(cd backend/collaboration && npm run typecheck && npm test)   # the live sync service
 npx --prefix frontend/clutter tsc --noEmit -p frontend/clutter
 npm --prefix frontend/clutter run lint
 (cd frontend/clutter && npx vitest run)   # the frontend's unit tests
@@ -258,6 +262,7 @@ If `npm run dev` already runs from the Quick start, run the tour's commands in a
 | Postgres | Docker, port 54329 | `npm run dev` | always |
 | A's Lambdas behind the local API gateway, with the local S3 | port 8787 | `npm run dev` | always |
 | B API | port 8790 | `npm run dev` | always |
+| The live sync service | port 8791 | `npm run dev` | optional; Clutter runs without it (`backend/collaboration/README.md`) |
 | The website | port 3000 (Next.js on 3100 behind it) | `npm run dev` | always |
 | LocalStack, a stand-in for AWS | Docker, port 4566 | `npm run localstack -- start` | only for real AWS deploys |
 | DevStack, a small OpenStack | the Lima VM `devstack` | `npm run devstack -- start` | only for OpenStack deploys |
@@ -274,6 +279,7 @@ Everything is under `backend/devserver/.state/`, which git ignores. `npm run dev
 
 - **A's log** (the local API gateway and A's Lambdas): `backend/devserver/.state/gateway.log`.
 - **B's log:** `backend/devserver/.state/adapter.log`.
+- **The live sync service's log:** `backend/devserver/.state/collab.log`.
 - **Run logs,** one file per run, the same log the deploy panel shows: `backend/devserver/.state/adapter/logs/`.
 - **B's Terraform state,** one folder per deployment: `backend/devserver/.state/adapter/state/`.
 - **A's generated Terraform:** `backend/devserver/.state/s3/clutter-devserver-local/<org>/<project>/<diagram>/terraform/`. `npm run generated` lists it.

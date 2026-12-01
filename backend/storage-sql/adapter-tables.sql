@@ -212,8 +212,9 @@ CREATE OR REPLACE TRIGGER refuse_live_placement_delete
 -- run on one cloud.
 ALTER TABLE public.runs ADD COLUMN IF NOT EXISTS parts JSONB;
 
--- config_version counts the changes to a deployment's own settings, its left-out blocks and its
--- placements; B adds one in the statement that makes a change, never on a status change. A run
+-- config_version counts the changes to a deployment's own settings, its left-out blocks, its
+-- placements and the code uploaded for a function it builds; B adds one in the transaction that
+-- makes a change, never on a status change. A run
 -- records the count it was built from (NULL for a run from before the column), so a deployment
 -- whose count is past its last apply's has changes not deployed yet, as diagram_version tells
 -- for the diagram.

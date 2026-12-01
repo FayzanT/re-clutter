@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"regexp"
 	"sort"
 	"sync"
@@ -38,7 +39,10 @@ type Example struct {
 	// Placements, each one alone builds the whole example. With Placements,
 	// the example is one split deployment over all of them: the first holds
 	// every block no placement names.
-	Clouds     []string    `json:"clouds"`
+	Clouds []string `json:"clouds"`
+	// SharedWith are the connectors that build some of the example's blocks
+	// when the first of Clouds builds the rest, in one deployment.
+	SharedWith []string    `json:"shared_with,omitempty"`
 	Placements []Placement `json:"placements,omitempty"`
 	// Document is the diagram document the new diagram is saved with.
 	Document json.RawMessage `json:"document"`
@@ -138,6 +142,16 @@ func (e Example) check() error {
 		}
 		clouds[c] = true
 	}
+	if e.Split() && len(e.SharedWith) > 0 {
+		return fmt.Errorf("a split example names every cloud it runs on as one of its clouds")
+	}
+	named := maps.Clone(clouds)
+	for _, c := range e.SharedWith {
+		if !connectors.ConnectorIDPattern.MatchString(c) || named[c] {
+			return fmt.Errorf("the shared cloud %q is not valid or appears twice", c)
+		}
+		named[c] = true
+	}
 	g, err := e.Graph()
 	if err != nil {
 		return fmt.Errorf("the document: %w", err)
@@ -163,20 +177,26 @@ func (e Example) check() error {
 // Fitting returns the examples this build can deploy, given has, which
 // reports whether a connector is offered. An example keeps only its offered
 // clouds and is left out when none is; a split example is left out unless
-// every one of its clouds is offered.
+// every one of its clouds is offered. SharedWith is about the first cloud, so
+// it goes when that cloud does.
 func Fitting(all []Example, has func(connector string) bool) []Example {
 	out := []Example{}
 	for _, e := range all {
-		var clouds []string
+		var clouds, shared []string
 		for _, c := range e.Clouds {
 			if has(c) {
 				clouds = append(clouds, c)
 			}
 		}
+		for _, c := range e.SharedWith {
+			if has(e.Clouds[0]) && has(c) {
+				shared = append(shared, c)
+			}
+		}
 		if len(clouds) == 0 || (e.Split() && len(clouds) < len(e.Clouds)) {
 			continue
 		}
-		e.Clouds = clouds
+		e.Clouds, e.SharedWith = clouds, shared
 		out = append(out, e)
 	}
 	return out

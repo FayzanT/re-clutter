@@ -474,3 +474,53 @@ func TestCodeUploadRefusesTooLarge(t *testing.T) {
 		t.Fatal("a refused upload was recorded")
 	}
 }
+
+// Uploaded code a deployment builds is a change it has not deployed yet: new
+// content and a removal count, the same zip again does not, and a deployment
+// that leaves the function out or another organization's counts nothing.
+func TestConfigVersionCountsCodeChanges(t *testing.T) {
+	e := newEnv(t)
+	tn := e.tenant(t, codeDoc)
+	other := e.tenant(t, codeDoc)
+	builds := e.deploy(t, &tn, e.connect(t, &tn, "lab"), []string{})
+	leavesOut := e.deploy(t, &tn, e.connect(t, &tn, "lab2"), []string{"f1"})
+	others := e.deploy(t, &other, e.connect(t, &other, "lab"), []string{})
+	expect := func(step string, want int) {
+		t.Helper()
+		if v, _, _ := e.configVersions(t, &tn, builds); v != want {
+			t.Fatalf("%s: config_version %d, want %d", step, v, want)
+		}
+		if v, _, _ := e.configVersions(t, &tn, leavesOut); v != 0 {
+			t.Fatalf("%s: a deployment that leaves the function out counts %d", step, v)
+		}
+		if v, _, _ := e.configVersions(t, &other, others); v != 0 {
+			t.Fatalf("%s: another organization's deployment counts %d", step, v)
+		}
+	}
+	put := func(step string, want int, names ...string) {
+		t.Helper()
+		if code, body := e.putZip(t, &tn, "f1", zipBytes(t, names...)); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", step, code, body)
+		}
+		expect(step, want)
+	}
+	expect("before any upload", 0)
+	put("a first upload", 1, "a.py")
+	put("the same zip again", 1, "a.py")
+	put("new content", 2, "b.py")
+	if code, body := e.putZip(t, &other, "f1", zipBytes(t, "a.py")); code != http.StatusOK {
+		t.Fatalf("the other organization's own upload: %d %s", code, body)
+	}
+	if v, _, _ := e.configVersions(t, &tn, builds); v != 2 {
+		t.Fatalf("another organization's upload counted: %d", v)
+	}
+	if v, _, _ := e.configVersions(t, &other, others); v != 1 {
+		t.Fatalf("the other organization's own upload counts %d, want 1", v)
+	}
+	if code, body := e.call(t, &tn, "DELETE", "/v1/organizations/"+tn.org+"/diagrams/"+tn.diagram+"/code/f1", nil); code != http.StatusNoContent && code != http.StatusOK {
+		t.Fatalf("remove: %d %s", code, body)
+	}
+	if v, _, _ := e.configVersions(t, &tn, builds); v != 3 {
+		t.Fatalf("a removal: config_version %d, want 3", v)
+	}
+}

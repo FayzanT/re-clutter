@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { RadioCard, RadioCardDescription, RadioCardGroup, RadioCardTitle } from "@/components/ui/radio-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useExamples } from "@/lib/features/examples/hooks";
-import type { Example } from "@/lib/features/examples/types";
+import { combosText, exampleCombos, type Example } from "@/lib/features/examples/types";
 import { PROJECTS_PATH } from "@/lib/features/organization/home";
 import { usePreferencesStore } from "@/lib/features/preferences/uiStore";
 import { orderExamplesForCloud } from "@/lib/features/projects/exampleOrder";
@@ -16,7 +16,7 @@ import { useStartDiagram } from "@/lib/features/projects/startDiagram";
 import { useIsClient } from "@/lib/features/user/useIsClient";
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useId, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 import { StartArt } from "../_components/StepArt";
 import StepFrame, { StepError, StepLoading } from "../_components/StepFrame";
 import { CLOUD_PATH } from "../_components/steps";
@@ -31,18 +31,23 @@ const BLANK = "blank";
 const cloudName = (connector: string) => CLOUD_LOGOS[connector]?.shortName ?? connector;
 
 function ExampleClouds({ example }: { example: Example }) {
-  const together = (example.placements?.length ?? 0) > 0;
-  const names = example.clouds.map(cloudName);
+  const combos = exampleCombos({ ...example, split: (example.placements?.length ?? 0) > 0 });
+  const together = combos.some((c) => c.length > 1);
   return (
     <span className="mt-2 flex flex-wrap items-center gap-1.5">
-      <span className="sr-only">{together ? `Runs on ${names.join(" and ")} together.` : `Runs on ${names.join(" or ")}.`}</span>
-      {example.clouds.map((c, i) => (
-        <span key={c} aria-hidden="true" className="flex items-center gap-1.5">
-          {together && i > 0 && <span className="text-muted-foreground text-xs">+</span>}
-          <span className="border-border text-muted-foreground inline-flex items-center gap-1 rounded-full border py-0.5 pr-2 pl-1 text-[11px] font-medium">
-            <CloudLogo connector={c} size={12} />
-            {cloudName(c)}
-          </span>
+      <span className="sr-only">{`Runs on ${combosText(combos, cloudName)}.`}</span>
+      {combos.map((combo, i) => (
+        <span key={combo.join("+")} aria-hidden="true" className="text-muted-foreground flex items-center gap-1.5 text-xs">
+          {together && i > 0 && <span>or</span>}
+          {combo.map((c, j) => (
+            <Fragment key={c}>
+              {j > 0 && <span>+</span>}
+              <span className="border-border inline-flex items-center gap-1 rounded-full border py-0.5 pr-2 pl-1 text-[11px] font-medium">
+                <CloudLogo connector={c} size={12} />
+                {cloudName(c)}
+              </span>
+            </Fragment>
+          ))}
         </span>
       ))}
     </span>

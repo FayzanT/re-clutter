@@ -9,7 +9,7 @@ import { contactEmail } from "./site";
 // them; the website's build never does.
 const examplesDir = fileURLToPath(new URL("../../../../../backend/adapter/internal/examples/", import.meta.url));
 
-type ExampleFile = { id: string; name: string; level: string; description: string; clouds: string[]; placements?: unknown[] };
+type ExampleFile = { id: string; name: string; level: string; description: string; clouds: string[]; shared_with?: string[]; placements?: unknown[] };
 
 describe("LANDING_EXAMPLES", () => {
   it("matches B's example files, in their order", () => {
@@ -18,7 +18,7 @@ describe("LANDING_EXAMPLES", () => {
       .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
     const fromB = files.map((f) => {
       const e = JSON.parse(readFileSync(examplesDir + f, "utf8")) as ExampleFile;
-      return { id: e.id, name: e.name, level: e.level, description: e.description, clouds: e.clouds, split: (e.placements?.length ?? 0) > 0 };
+      return { id: e.id, name: e.name, level: e.level, description: e.description, clouds: e.clouds, shared_with: e.shared_with ?? [], split: (e.placements?.length ?? 0) > 0 };
     });
     expect(fromB.length).toBeGreaterThan(0);
     expect(LANDING_EXAMPLES).toEqual(fromB);

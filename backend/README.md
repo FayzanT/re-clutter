@@ -13,6 +13,7 @@ Setup for the whole repo is in the root `README.md`. Deploying to a new AWS acco
 | `storage-sql/` | A's Postgres schema (`application-tables.sql`), the resource seed (`seed-resources.sql`), and B's tables (`adapter-tables.sql`, which B applies at every start-up) |
 | `infra-state-bootstrap/` | bootstraps the S3 bucket and DynamoDB lock table for `infra/`'s own state |
 | `adapter/` | B, the adapter layer: its API (`cmd/api`), run task (`cmd/runtask`) and connectors; how to run and test it is in `adapter/README.md` |
+| `collaboration/` | the live sync service (Node): several people edit one building-block diagram; how to run and test it is in `collaboration/README.md` |
 | `devserver/` | dev-only: runs the real Lambdas locally behind an API Gateway stand-in (ours, not the capstone team's) |
 
 Run from the repo root:
@@ -23,6 +24,7 @@ Run from the repo root:
 | A's unit tests | `go -C backend/api test ./...` | 30 packages `ok`, with no AWS or database. `TestGenerateOnly` in `terraform-engine/create` is an integration test: it skips unless `TEMPLATE_BUCKET_NAME` names a live template bucket. The tests in `tests/generic` that need Postgres skip when they cannot connect. |
 | B's unit tests | `go -C backend/adapter test ./...` | every package `ok`; the list and what skips without Docker or Terraform are in `adapter/README.md` § Checks and expected results |
 | A2's tests | `go -C backend/devserver test ./...` | every package `ok`; one of them is the live cross-tenant test, which skips without the running backend (`devserver/README.md`) |
+| The live sync service's tests | `npm run typecheck` and `npm test` in `backend/collaboration`, after `npm ci` there | no errors; 133 tests pass |
 | A2's scripts | `backend/devserver/test-scripts.sh` (the doctor, `devstack.sh` and every script's `--help`, against fake tools) | ends with `0 failed` |
 | Run every route locally | `npm run dev`, then `npm run smoke` | 0 fail for A and for B; the expected breakdown is in `devserver/README.md` |
 | Load the schema | `npm run dev` does it | A's 11 tables and 5 resources, then B's tables |

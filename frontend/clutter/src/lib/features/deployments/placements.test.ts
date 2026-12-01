@@ -5,6 +5,8 @@ import {
   cloudBlocks,
   cloudChoices,
   cloudsLine,
+  combineHint,
+  connectionUses,
   crossNotes,
   deploymentTitle,
   examplePresets,
@@ -16,11 +18,13 @@ import {
   partLines,
   placeBlock,
   placementReason,
+  placementOptions,
   placementSuggestions,
   splitOnly,
   suggestedPlacements,
   withPlacementSettings,
 } from "./placements";
+import { mostUsed } from "./actions";
 import type { Compatibility, Placement } from "./types";
 
 const blocks = [
@@ -113,10 +117,12 @@ describe("example presets", () => {
   it("puts each placed block on a working connection of its cloud, only when the deployment is on the first cloud", () => {
     const split = exampleSplitFor([hybrid], blocks);
     const connections = [conn("c-os", "general-openstack"), conn("c-broken", "aws", "failed"), conn("c-aws", "aws")];
-    const presets = examplePresets(split, connections[0], connections, offers, blocks);
+    const presets = examplePresets(split, connections[0], connections, offers, blocks, new Map());
     expect([...presets].map(([id, c]) => [id, c.id])).toEqual([["files", "c-aws"]]);
-    expect(examplePresets(split, connections[2], connections, offers, blocks).size).toBe(0);
-    expect(examplePresets(null, connections[0], connections, offers, blocks).size).toBe(0);
+    expect(examplePresets(split, connections[2], connections, offers, blocks, new Map()).size).toBe(0);
+    expect(examplePresets(null, connections[0], connections, offers, blocks, new Map()).size).toBe(0);
+    const two = [...connections, conn("c-aws2", "aws")];
+    expect(examplePresets(split, two[0], two, offers, blocks, new Map([["c-aws2", 1]])).get("files")?.id).toBe("c-aws2");
   });
 });
 
@@ -294,17 +300,78 @@ describe("needsTwoClouds", () => {
   });
 });
 
+describe("connectionUses", () => {
+  it("counts each deployment once per connection it builds on, and not a placement with no block", () => {
+    const empty: Placement = { ...lab, connection_id: "c-empty", node_ids: [] };
+    expect([...connectionUses([{ connection_id: "c-aws", placements: [lab, empty] }, { connection_id: "c-aws" }, { connection_id: "c-lab", placements: [lab] }])]).toEqual([
+      ["c-aws", 2],
+      ["c-lab", 2],
+    ]);
+  });
+
+  it("picks the most used connection, the first of equals, or none", () => {
+    const [a, b, c] = [conn("a", "aws"), conn("b", "aws"), conn("c", "aws")];
+    expect(mostUsed([a, b, c], new Map([["b", 1], ["c", 2]]))).toBe(c);
+    expect(mostUsed([a, b, c], new Map())).toBe(a);
+    expect(mostUsed([], new Map([["b", 1]]))).toBeUndefined();
+  });
+});
+
+describe("combineHint", () => {
+  const offers = (connector: string, kind: string) => connector === "cloud-a" || (connector === "cloud-b" && kind !== "bucket");
+  const servers = blocks.slice(0, 2);
+  const a = conn("acme", "cloud-a");
+  const b1 = conn("north", "cloud-b");
+  const b2 = conn("south", "cloud-b");
+
+  it("names the connections to start on: those whose cloud needs another for some blocks", () => {
+    expect(combineHint(blocks, [a, b1], [a, b1], offers)).toBe("To build on two clouds together, choose north first, then where the other blocks run.");
+    expect(combineHint(blocks, [a, b1, b2], [a, b1, b2], offers)).toContain("choose north or south first");
+  });
+
+  it("points at the card when every cloud can build every block, or no such connection is free", () => {
+    expect(combineHint(servers, [a, b1], [a, b1], offers)).toContain("Where each block runs");
+    expect(combineHint(blocks, [a], [a, b1], offers)).toContain("Where each block runs");
+  });
+
+  it("says nothing without a second working cloud that can run a block", () => {
+    expect(combineHint(blocks, [b1, b2], [b1, b2], offers)).toBeNull();
+    expect(combineHint(blocks, [b1], [b1, { ...a, status: "failed" }], offers)).toBeNull();
+    expect(combineHint(blocks, [a], [a, conn("x", "cloud-x")], offers)).toBeNull();
+    expect(combineHint([], [a, b1], [a, b1], offers)).toBeNull();
+  });
+});
+
+describe("placementOptions", () => {
+  const offers = (connector: string, kind: string) => connector === "aws" || kind !== "bucket";
+
+  it("lists every other working connection that can build the block, in order", () => {
+    const connections = [conn("c-os", "general-openstack"), conn("c-aws1", "aws"), conn("c-broken", "aws", "failed"), conn("c-aws2", "aws")];
+    expect(placementOptions(blocks[2], "c-os", connections, offers).map((c) => c.id)).toEqual(["c-aws1", "c-aws2"]);
+  });
+
+  it("never lists the deployment's own connection", () => {
+    expect(placementOptions(blocks[2], "c-aws", [conn("c-aws", "aws")], offers)).toEqual([]);
+  });
+});
+
 describe("placementSuggestions", () => {
   const offers = (connector: string, kind: string) => connector === "aws" || kind !== "bucket";
   const files = blocks[2];
 
   it("suggests the first other working connection whose cloud can build the block", () => {
     const connections = [conn("c-os", "general-openstack"), conn("c-broken", "aws", "failed"), conn("c-aws", "aws")];
-    expect(placementSuggestions([files], "c-os", connections, offers)).toEqual([{ block: files, connection: connections[2] }]);
+    expect(placementSuggestions([files], "c-os", connections, offers, new Map())).toEqual([{ block: files, connection: connections[2] }]);
+  });
+
+  it("suggests the one the project uses most when several can build it", () => {
+    const connections = [conn("c-os", "general-openstack"), conn("c-aws1", "aws"), conn("c-aws2", "aws"), conn("c-broken", "aws", "failed")];
+    const uses = new Map([["c-os", 9], ["c-aws2", 2], ["c-broken", 5]]);
+    expect(placementSuggestions([files], "c-os", connections, offers, uses)[0].connection.id).toBe("c-aws2");
   });
 
   it("suggests nothing when no other connection can build it", () => {
-    expect(placementSuggestions([files], "c-os", [conn("c-os", "general-openstack"), conn("c-os2", "general-openstack")], offers)).toEqual([]);
+    expect(placementSuggestions([files], "c-os", [conn("c-os", "general-openstack"), conn("c-os2", "general-openstack")], offers, new Map())).toEqual([]);
   });
 
   it("groups the chosen blocks into one placement per connection", () => {

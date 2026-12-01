@@ -22,9 +22,9 @@ import { cloudLookFor } from "@/lib/features/catalog/display";
 import { cleanValues, cloudOffers, defaultValues, entryFor, settingsFor, valuesErrors } from "@/lib/features/catalog/forms";
 import type { CatalogEntry } from "@/lib/features/catalog/types";
 import type { Connection } from "@/lib/features/connections/types";
-import { ACTION_LABEL, actionReasons, allLeftOut, canOfferRemove, type RowAction } from "@/lib/features/deployments/actions";
+import { ACTION_LABEL, actionReasons, allLeftOut, canOfferRemove, type ConnectionUses, type RowAction } from "@/lib/features/deployments/actions";
 import { compatibilityLine, nextExclusions, splitReadyLine, unsupportedBlocks, type BlockRef, type CompatibilityLine } from "@/lib/features/deployments/compatibility";
-import { costLines, deployLine, destroyLine } from "@/lib/features/deployments/confirm";
+import { costLines, deployLine, destroyLine, updateLine } from "@/lib/features/deployments/confirm";
 import { useCompatibility, useRemoveDeployment, useRunLogs, useStartRun, useUpdateDeployment } from "@/lib/features/deployments/hooks";
 import {
   cloudBlocks,
@@ -61,6 +61,8 @@ type Props = {
   // placing blocks on other clouds.
   catalog: CatalogEntry[];
   connections: Connection[];
+  // How many of the project's deployments build on each connection.
+  uses: ConnectionUses;
   blocks: BlockRef[];
   blockTitle: (kind: string) => string;
   // The servers the saved diagram makes a website (results.servesWeb).
@@ -104,6 +106,7 @@ export default function DeploymentRow({
   entry,
   catalog,
   connections,
+  uses,
   blocks,
   blockTitle,
   webServers,
@@ -114,9 +117,10 @@ export default function DeploymentRow({
   onPreview,
 }: Props) {
   const cloud = entry?.manifest.title ?? item.connector;
-  const look = cloudLookFor(entry ? [entry] : [], item.connector);
   const settingsSpec = entry?.manifest.settings ?? [];
   const placements = item.placements ?? [];
+  const logos = [...new Set([item.connector, ...placements.filter((p) => (p.node_ids ?? []).length > 0).map((p) => p.connector)])].map((c) => cloudLookFor(catalog, c));
+  const logoSize = logos.length > 1 ? 22 : 28;
 
   const compatQ = useCompatibility(token, organizationId, item.id);
   const updateM = useUpdateDeployment(token);
@@ -185,7 +189,7 @@ export default function DeploymentRow({
   // Blocks the own cloud cannot build, and the connection that can run each.
   const unsupported = entry ? unsupportedBlocks(entry.manifest, ownBlocks) : [];
   const moveReason = placementReason(item.status, running || updateM.isPending);
-  const suggestions = new Map(placementSuggestions(unsupported, item.connection_id, connections, offers).map((s) => [s.block.id, s.connection]));
+  const suggestions = new Map(placementSuggestions(unsupported, item.connection_id, connections, offers, uses).map((s) => [s.block.id, s.connection]));
 
   // Settings are about some blocks (a function runtime about functions); only
   // those about this cloud's blocks show.
@@ -213,7 +217,7 @@ export default function DeploymentRow({
   const primaryRunAction = primaryRun(primary.kind);
   const primaryReason =
     primary.kind === "up_to_date"
-      ? "Your cloud already has the saved diagram and settings. Change and save them to update."
+      ? "Your cloud already has the saved diagram, settings and code. Change and save them to update."
       : primaryRunAction === "destroy"
         ? reasons.destroy
         : primaryRunAction === "apply"
@@ -310,7 +314,12 @@ export default function DeploymentRow({
         onClick={() => setOpen((o) => !o)}
         className="-m-1 flex w-[calc(100%+0.5rem)] items-start justify-between gap-3 rounded-md p-1 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
         <div className="flex min-w-0 items-center gap-3">
-          <CloudLogo connector={look.connector} shortName={look.shortName} src={look.logoSrc} size={28} />
+          {/* Its own cloud, then every other cloud its blocks run on. */}
+          <span className="flex shrink-0 items-center gap-1" data-testid="deployment-logos">
+            {logos.map((l) => (
+              <CloudLogo key={l.connector} connector={l.connector} shortName={l.shortName} src={l.logoSrc} size={logoSize} />
+            ))}
+          </span>
           <div className="min-w-0">
             <div data-testid="deployment-title" className="text-sm font-semibold break-words">
               {title}
@@ -330,7 +339,7 @@ export default function DeploymentRow({
             </Badge>
           </div>
           {changesNotDeployed(item) && (
-            <Badge variant="warning" data-testid="changes-not-deployed" title="The saved diagram or this deployment's settings have changes the last deploy did not build. Update to build them.">
+            <Badge variant="warning" data-testid="changes-not-deployed" title="The saved diagram, this deployment's settings or its function code has changes the last deploy did not build. Update to build them.">
               Changes not deployed yet
             </Badge>
           )}
@@ -339,8 +348,10 @@ export default function DeploymentRow({
       </button>
       {open && (
         <div id={bodyId} className="space-y-4">
-      {/* pl-10: under the title, past the 28px logo and its 12px gap. */}
-      <p className="text-muted-foreground -mt-1 pl-10 text-xs">{stateInfo.hint}</p>
+      {/* Under the title, past the logos (4px apart) and their 12px gap. */}
+      <p className="text-muted-foreground -mt-1 text-xs" style={{ paddingLeft: logos.length * logoSize + (logos.length - 1) * 4 + 12 }}>
+        {stateInfo.hint}
+      </p>
 
       {/* The one thing to do now, then the quieter ones. */}
       <div className="flex flex-wrap items-center gap-2">
@@ -699,7 +710,15 @@ export default function DeploymentRow({
             <DialogTitle>
               {primary.kind === "update" ? "Update" : "Deploy"} {title}?
             </DialogTitle>
-            <DialogDescription>{deployLine({ id: item.connection_id, name: item.connection_name }, placements, blocks, exclusions, blockTitle)}</DialogDescription>
+            <DialogDescription>
+              {(primary.kind === "update" ? updateLine : deployLine)(
+                { id: item.connection_id, name: item.connection_name },
+                placements,
+                blocks,
+                exclusions,
+                blockTitle,
+              )}
+            </DialogDescription>
           </DialogHeader>
           {costLines(report).map((c) => (
             <p key={c} data-testid="cost-line" className="border-warning/30 bg-warning/10 text-warning rounded-md border px-3 py-2 text-sm">
@@ -707,13 +726,19 @@ export default function DeploymentRow({
             </p>
           ))}
           <p className="text-muted-foreground text-xs">It runs in your own cloud account. You can destroy it later.</p>
+          {/* Someone else in the diagram can change it while this is open. */}
+          {reasons.apply && (
+            <p role="alert" data-testid="deploy-confirm-reason" className="text-warning text-sm">
+              {reasons.apply}
+            </p>
+          )}
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline">
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="button" onClick={() => start("apply")} autoFocus>
+            <Button type="button" disabled={reasons.apply !== null} onClick={() => start("apply")} autoFocus>
               <Rocket aria-hidden />
               {primary.kind === "update" ? "Update" : "Deploy"}
             </Button>
@@ -732,7 +757,7 @@ export default function DeploymentRow({
             {destroyLine({ id: item.connection_id, name: item.connection_name }, placements, blocks, exclusions, blockTitle, lastApplyLogQ.data)}
           </p>
           {changesNotDeployed(item) && (
-            <p className="text-muted-foreground text-xs">The diagram or its settings changed since the last deploy. Destroy removes what that deploy built.</p>
+            <p className="text-muted-foreground text-xs">The diagram, its settings or its code changed since the last deploy. Destroy removes what that deploy built.</p>
           )}
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>

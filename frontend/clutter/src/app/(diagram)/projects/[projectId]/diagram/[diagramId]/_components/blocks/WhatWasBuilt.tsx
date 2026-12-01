@@ -6,7 +6,7 @@ import { entryFor } from "@/lib/features/catalog/forms";
 import type { CatalogEntry } from "@/lib/features/catalog/types";
 import type { BlockRef } from "@/lib/features/deployments/compatibility";
 import { useRunLogs } from "@/lib/features/deployments/hooks";
-import { builtBlocks, leadLines, parseResults, resultRows, sampleNote, simulatedNote, type LeadLine } from "@/lib/features/deployments/results";
+import { builtBlocks, changingNote, httpNote, leadLines, parseResults, resultRows, sampleNote, simulatedNote, type LeadLine } from "@/lib/features/deployments/results";
 import { diagramNotDeployed, type DeploymentListItem, type Run } from "@/lib/features/deployments/types";
 import CopyButton, { SMALL_ACTION } from "@/components/common/CopyButton";
 import { ChevronDown, ChevronRight, ExternalLink, Loader2 } from "lucide-react";
@@ -74,6 +74,8 @@ export default function WhatWasBuilt({ token, organizationId, item, run, catalog
   const simulated = simulatedNote(results, blocks, (id) => manifestOf(cloudOf(id))?.display?.short_name || cloudOf(id), excluded);
   // With nothing to open, the details are the answer, so they show at once.
   const showDetails = detailsOpen || (lead.length === 0 && !sample);
+  // While a run changes or removes what is listed, nothing offers to open it.
+  const changing = changingNote(item.latest_run);
   const when = run.finished_at ? new Date(run.finished_at).toLocaleString() : null;
 
   return (
@@ -92,12 +94,18 @@ export default function WhatWasBuilt({ token, organizationId, item, run, catalog
           {s}
         </p>
       ))}
+      {changing && (
+        <p role="status" data-testid="changing-note" className="text-info text-xs">
+          {changing}
+        </p>
+      )}
       {lead.length > 0 && (
         <ul className="space-y-1.5" aria-label="Ready to use">
           {lead.map((l) => (
             <li key={l.id} data-testid="result-line" className="space-y-0.5">
-              <ResultLine line={l} />
+              <ResultLine line={l} canOpen={!changing} />
               {l.kind === "api" && sample && <p className="text-muted-foreground text-[11px]">{sample}</p>}
+              {!changing && httpNote(l) && <p className="text-muted-foreground text-[11px]">{httpNote(l)}</p>}
             </li>
           ))}
         </ul>
@@ -141,8 +149,8 @@ export default function WhatWasBuilt({ token, organizationId, item, run, catalog
 }
 
 // One lead line: its label, the full address (never cut: it wraps, and its
-// title holds it too), and its actions.
-function ResultLine({ line }: { line: LeadLine }) {
+// title holds it too), and its actions; Open only when canOpen.
+function ResultLine({ line, canOpen }: { line: LeadLine; canOpen: boolean }) {
   const value = line.kind === "server" ? line.address : line.url;
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -152,7 +160,7 @@ function ResultLine({ line }: { line: LeadLine }) {
       </span>
       <span className="flex shrink-0 items-center gap-1">
         {line.kind !== "website" && <CopyButton value={value} label={line.label.toLowerCase()} />}
-        {line.kind !== "server" && (
+        {line.kind !== "server" && canOpen && (
           <a href={line.url} target="_blank" rel="noopener noreferrer" data-testid="result-link" aria-label={`Open ${line.label.toLowerCase()}`} className={SMALL_ACTION}>
             <ExternalLink className="size-3" aria-hidden />
             Open

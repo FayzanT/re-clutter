@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { deploymentsApi } from "./api";
 import { deploymentKeys } from "./keys";
 import { isActive } from "./types";
@@ -68,12 +69,12 @@ export const useRunLogs = (token: string | null, organizationId: string | null, 
 // on until something else refetched it.
 export const useInvalidateDeploymentChecks = () => {
   const qc = useQueryClient();
-  return () => {
+  return useCallback(() => {
     void qc.invalidateQueries({ queryKey: [...deploymentKeys.base, "compatibility"] });
     qc.removeQueries({ queryKey: [...deploymentKeys.base, "preview"] });
     void qc.invalidateQueries({ queryKey: [...deploymentKeys.base, "diagram"] });
     refreshOrganizationLists(qc);
-  };
+  }, [qc]);
 };
 
 export const useCreateDeployment = (token?: string | null) => {

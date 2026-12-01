@@ -224,9 +224,13 @@ func (c *Connector) Apply(ctx context.Context, run connectors.Run, g connectors.
 			fmt.Fprintf(run.Log, "Unchanged %s.\n", h.label)
 		}
 		next[id] = h
-		// A public VM gets the mock's fake address, as its exports do.
+		// A public VM gets the mock's fake address, as its exports do. Nothing
+		// answers there, so the result says the VM is simulated.
 		if b.Kind == connectors.KindVM && b.Fields["public"] == true {
-			results[id] = []connectors.Result{{Name: connectors.ResultPublicAddress, Value: address(d.ID, id)}}
+			results[id] = []connectors.Result{
+				{Name: connectors.ResultPublicAddress, Value: address(d.ID, id)},
+				{Name: connectors.ResultSimulated, Value: connectors.ResultSimulatedEmulator},
+			}
 		}
 	}
 	for _, id := range sortedKeys(have) {

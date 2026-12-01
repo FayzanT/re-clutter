@@ -11,13 +11,15 @@ import type { CatalogEntry } from "@/lib/features/catalog/types";
 import { useConnectionOptions } from "@/lib/features/connections/hooks";
 import { applySuggestions } from "@/lib/features/connections/options";
 import type { Connection, ConnectionOptions } from "@/lib/features/connections/types";
-import { addDeploymentChoice, startingConnection } from "@/lib/features/deployments/actions";
+import { addDeploymentChoice, startingConnection, type ConnectionUses } from "@/lib/features/deployments/actions";
 import { unsupportedBlocks, type BlockRef } from "@/lib/features/deployments/compatibility";
 import { useCreateDeployment } from "@/lib/features/deployments/hooks";
 import {
+  combineHint,
   examplePresets,
   exampleSplitFor,
   missingExampleClouds,
+  placementOptions,
   placementSuggestions,
   suggestedPlacements,
   type ExampleSplit,
@@ -36,6 +38,8 @@ type Props = {
   // have a deployment of this diagram.
   connections: Connection[];
   usedConnectionIds: ReadonlySet<string>;
+  // How many of the project's deployments build on each connection.
+  uses: ConnectionUses;
   catalog: CatalogEntry[];
   // The blocks on the canvas, saved or not: the deployment is for them.
   blocks: BlockRef[];
@@ -61,6 +65,7 @@ export default function AddDeployment({
   diagramId,
   connections,
   usedConnectionIds,
+  uses,
   catalog,
   blocks,
   blockTitle,
@@ -145,7 +150,7 @@ export default function AddDeployment({
             setOpen(true);
             // Start on a connection of the example's first cloud, else on the
             // only free connection when there is one.
-            const first = startingConnection(choice.usable, split?.primary ?? null);
+            const first = startingConnection(choice.usable, split?.primary ?? null, uses);
             if (first) setConnectionId(first);
           }}>
           <Plus aria-hidden />
@@ -157,6 +162,8 @@ export default function AddDeployment({
   }
 
   const usable = choice.usable;
+  // A split example's own line already says which clouds it runs on.
+  const hint = split ? null : combineHint(blocks, usable, connections, (connector, kind) => cloudOffers(catalog, connector, kind));
   const connection = usable.find((c) => c.id === connectionId) ?? null;
   const entry = entryFor(catalog, connection?.connector);
 
@@ -179,6 +186,11 @@ export default function AddDeployment({
       {splitLine && (
         <p data-testid="example-split" className="text-info text-xs">
           {splitLine}
+        </p>
+      )}
+      {hint && (
+        <p data-testid="combine-hint" className="text-info text-xs">
+          {hint}
         </p>
       )}
       {brokenLines}
@@ -224,6 +236,7 @@ export default function AddDeployment({
           entry={entry}
           catalog={catalog}
           connections={connections}
+          uses={uses}
           blocks={blocks}
           blockTitle={blockTitle}
           split={split}
@@ -253,6 +266,7 @@ function DeploymentForm({
   entry,
   catalog,
   connections,
+  uses,
   blocks,
   blockTitle,
   split,
@@ -267,6 +281,7 @@ function DeploymentForm({
   entry: CatalogEntry;
   catalog: CatalogEntry[];
   connections: Connection[];
+  uses: ConnectionUses;
   blocks: BlockRef[];
   blockTitle: (kind: string) => string;
   split: ExampleSplit | null;
@@ -280,9 +295,9 @@ function DeploymentForm({
   // Where each block goes unless the person says otherwise: the example's
   // own cloud for it, else the first other connection that can build a block
   // this cloud cannot.
-  const presets = examplePresets(split, connection, connections, offers, blocks);
+  const presets = examplePresets(split, connection, connections, offers, blocks, uses);
   const suggested = new Map([
-    ...placementSuggestions(unsupported, connection.id, connections, offers).map((s) => [s.block.id, s.connection] as const),
+    ...placementSuggestions(unsupported, connection.id, connections, offers, uses).map((s) => [s.block.id, s.connection] as const),
     ...presets,
   ]);
   // The blocks to choose for: those this cloud cannot build, and those the
@@ -320,10 +335,17 @@ function DeploymentForm({
   // Shown settings that still hold the value picked from the cloud's list.
   const pickedShown = shownSettings.filter((f) => f.name in picked && settings[f.name] === picked[f.name]);
   const listing = wantsLists && optionsQ.isLoading;
-  // For each block this cloud cannot build: "run" on the suggested
-  // connection (the default when there is one), or "out".
-  const [choice, setChoice] = useState<Record<string, "run" | "out" | "keep">>({});
-  const choiceOf = (id: string) => choice[id] ?? (suggested.has(id) ? "run" : "keep");
+  // For each block this cloud cannot build: the id of the connection that
+  // runs it (the suggested one by default, when there is one), or "out".
+  const [choice, setChoice] = useState<Record<string, string>>({});
+  const choiceOf = (id: string) => choice[id] ?? suggested.get(id)?.id ?? "keep";
+  // The connections the person may choose for a block. A block the example
+  // places stays on the example's cloud.
+  const optionsFor = (b: BlockRef) => {
+    const options = placementOptions(b, connection.id, connections, offers);
+    const preset = presets.get(b.id);
+    return preset ? options.filter((c) => c.connector === preset.connector) : options;
+  };
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const createM = useCreateDeployment(token);
@@ -336,7 +358,7 @@ function DeploymentForm({
       setSaving(false);
       if (!ok) return;
     }
-    const run = choosing.filter((b) => choiceOf(b.id) === "run" && suggested.has(b.id));
+    const run = choosing.flatMap((b) => optionsFor(b).filter((c) => c.id === choiceOf(b.id)).map((c) => ({ blockId: b.id, connectionId: c.id })));
     createM.mutate(
       {
         organizationId,
@@ -345,7 +367,7 @@ function DeploymentForm({
           connection_id: connection.id,
           settings: cleanValues(settingsSpec, settings),
           exclusions: unsupported.filter((b) => choiceOf(b.id) === "out").map((b) => b.id),
-          placements: suggestedPlacements(run.map((b) => ({ blockId: b.id, connectionId: suggested.get(b.id)!.id }))),
+          placements: suggestedPlacements(run),
         },
       },
       {
@@ -401,7 +423,7 @@ function DeploymentForm({
                 <legend className="sr-only">
                   Where {b.name} ({blockTitle(b.kind)}) runs
                 </legend>
-                {(["run", other] as const).map((v) => (
+                {[...optionsFor(b).map((c) => c.id), other].map((v) => (
                   <label key={v} className="flex min-h-6 items-center gap-2 text-xs">
                     <input
                       type="radio"
@@ -410,7 +432,7 @@ function DeploymentForm({
                       checked={choiceOf(b.id) === v}
                       onChange={() => setChoice((c) => ({ ...c, [b.id]: v }))}
                     />
-                    {v === "run" ? `Run ${b.name} on ${there.name}` : v === "out" ? `Leave ${b.name} out` : `Run ${b.name} on ${connection.name}`}
+                    {v === "out" ? `Leave ${b.name} out` : `Run ${b.name} on ${connections.find((c) => c.id === v)?.name ?? connection.name}`}
                   </label>
                 ))}
               </fieldset>

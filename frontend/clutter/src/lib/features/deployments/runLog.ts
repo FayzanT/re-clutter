@@ -104,6 +104,21 @@ const KNOWN_ERRORS: { pattern: RegExp; advice: string }[] = [
     advice:
       "The cloud could not start the server: it may be out of room for this size, or the image and size do not fit. Try a smaller size, or check the server in your cloud's console.",
   },
+  {
+    // Nova refuses a resize (no host has room for the new size, or its disk is
+    // smaller than the server's) by putting the server back to ACTIVE; its
+    // reason never reaches Terraform.
+    pattern: /to resize: unexpected state 'ACTIVE', wanted target 'VERIFY_RESIZE'/,
+    advice:
+      "The cloud did not change the server's size: it may have no room for the new one, or the new one has a smaller disk. Choose a size the cloud has room for with a disk at least as big, then update again.",
+  },
+  {
+    // Nova's two refusals of a flavor without a disk: on resize ("Resize to
+    // zero disk flavor is not allowed.") and on create ("Only volume-backed
+    // servers are allowed for flavors with zero disk.").
+    pattern: /zero disk flavor is not allowed|flavors with zero disk/i,
+    advice: "The flavor chosen for this size has no disk, and the cloud refuses that. Open Advanced, choose a flavor with a disk, save the settings, then try again.",
+  },
   { pattern: /resizing online is disabled/i, advice: "This cloud cannot grow a disk while it is attached." },
   { pattern: /Duplicate items in the list/, advice: "The cloud refused a firewall change on a running server." },
   { pattern: /UnauthorizedOperation|AccessDenied/, advice: "Clutter's role in your account is not allowed to do this. Update the account link's stack." },

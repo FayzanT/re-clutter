@@ -1,6 +1,9 @@
 // Mirrors backend/adapter/internal/examples (Example, Placement) and the
 // examples route (GET /v1/examples).
 
+// Relative import: Vitest runs this file without the "@/" alias.
+import { joinAnd } from "../../text";
+
 // examples.Levels, from easy to complex.
 export type ExampleLevel = "starter" | "intermediate" | "advanced";
 
@@ -41,9 +44,26 @@ export type Example = {
   // Connector ids. Without placements, each one alone builds the example;
   // with placements, the example is one deployment over all of them.
   clouds: string[];
+  // Connector ids that build some of its blocks when the first of clouds
+  // builds the rest, in one deployment.
+  shared_with?: string[];
   placements?: ExamplePlacement[];
   // A building-block document (diagram/blocksDocument.ts).
   document: unknown;
 };
+
+// exampleCombos is each way an example can be deployed, as the clouds used
+// together: each cloud alone, then the first with each it is shared with; or
+// every cloud at once for a split example.
+export function exampleCombos(e: Pick<Example, "clouds" | "shared_with"> & { split: boolean }): string[][] {
+  if (e.split) return [e.clouds];
+  return [...e.clouds.map((c) => [c]), ...(e.shared_with ?? []).map((c) => [e.clouds[0], c])];
+}
+
+// combosText words them: "AWS or OpenStack", "AWS, or AWS and OpenStack together".
+export function combosText(combos: string[][], nameOf: (connector: string) => string): string {
+  const texts = combos.map((c) => (c.length > 1 ? `${joinAnd(c.map(nameOf))} together` : nameOf(c[0])));
+  return combos.some((c) => c.length > 1) ? texts.join(", or ") : texts.join(" or ");
+}
 
 export type ExamplesResponse = { items: Example[] | null };

@@ -2,8 +2,9 @@
   "id": "full-app",
   "name": "Full app",
   "level": "advanced",
-  "description": "A two-tier app with file storage and an API.",
+  "description": "A starter for an orders app: website, database, files and API. On AWS, or AWS and OpenStack.",
   "clouds": ["aws"],
+  "shared_with": ["general-openstack"],
   "document": {
     "engine": "blocks",
     "nodes": [

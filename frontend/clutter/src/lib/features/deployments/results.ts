@@ -21,6 +21,7 @@
 import { joinAnd } from "../../text";
 import { VM_KIND } from "../diagram/blocksDocument";
 import type { BlockRef } from "./compatibility";
+import type { RunAction } from "./types";
 
 export type BlockResult = { name: string; value: string };
 
@@ -204,6 +205,27 @@ export function leadLines(results: Map<string, BlockResult[]>, blocks: BlockRef[
   }
   const count = (k: LeadLine["kind"]) => out.filter((l) => l.kind === k).length;
   return out.map(({ name, ...l }) => ({ ...l, label: count(l.kind) > 1 ? `${BASE_LABEL[l.kind]} (${name})` : BASE_LABEL[l.kind] }));
+}
+
+// changingNote is the line shown instead of the addresses' links while a run
+// may take them away, or null when none does: a plan changes nothing.
+export function changingNote(run: { action: RunAction; status: string } | null | undefined): string | null {
+  if (!run || (run.status !== "queued" && run.status !== "running")) return null;
+  if (run.action === "apply") return "Being updated. You can open it when the update finishes.";
+  if (run.action === "destroy") return "Being removed.";
+  return null;
+}
+
+// A private, loopback or link-local IPv4 address: browsers open these over
+// plain http without a warning.
+const PRIVATE_IPV4 = /^(?:10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
+
+// httpNote is the line under a website that a browser may stop at: it is
+// served over plain http at a public address, and Chrome asks before it opens
+// one. Null for any other line.
+export function httpNote(line: LeadLine): string | null {
+  if (line.kind !== "website" || PRIVATE_IPV4.test(line.url.replace(/^http:\/\//, ""))) return null;
+  return "Chrome may warn that this page is not secure, because it uses http. Choose Continue to site.";
 }
 
 // sampleNote is the one line that says a function still runs Clutter's

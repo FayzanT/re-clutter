@@ -29,11 +29,11 @@ Answers:
 
 | Status | When | Body |
 |--------|------|------|
-| 200 | the files are written | `message`, `diagram_id` |
-| 400 | the body is not JSON or the ids are not UUIDs, or the diagram cannot be generated | `message`; for a diagram that cannot be generated, `error` holds the same summary `status.json` records |
+| 200 | the files are written; or, for a building-block diagram, nothing is written and `generated` is `false` | `message`, `diagram_id`, `generated` |
+| 400 | the body is not JSON or the ids are not UUIDs, or the diagram cannot be generated, or a template cannot load | `message`; for a diagram that cannot be generated, `error` holds the same summary `status.json` records |
 | 401 | the authorizer passed no caller | `message` |
 | 403, 404 | the caller does not own the diagram, or it does not exist | `message` |
-| 500 | the database, the generator or S3 failed | a fixed `message`; the cause is only in the log |
+| 500 | the database failed, the generator could not start, or the upload failed | a fixed `message`; the cause is only in the log |
 
 No body holds a bucket path, an SDK error or an internal message.
 
@@ -73,7 +73,7 @@ s3://clutter-ca-central-1-<suffix>/
                 └── status.json  (whether the last run succeeded, read by the editor)
 ```
 
-Every run writes `status.json`. A failed run leaves the older `.tf` files in place and records the failure, so the editor can warn that they are out of date. Errors caused by the diagram keep their real message; infrastructure errors are stored as a fixed sentence, with the cause in the log. If an upload fails partway, the status says the files may be incomplete. A status that cannot be written is logged and does not fail the run. `GET /terraform-engine/files` (`backend/api/generic/terraformfiles`) reads all of this for the editor.
+Every run on an AWS diagram writes `status.json`. A failed run leaves the older `.tf` files in place and records the failure, so the editor can warn that they are out of date. Errors caused by the diagram keep their real message; infrastructure errors are stored as a fixed sentence, with the cause in the log. If an upload fails partway, the status says the files may be incomplete. A status that cannot be written is logged and does not fail the run. `GET /terraform-engine/files` (`backend/api/generic/terraformfiles`) reads all of this for the editor.
 
 ---
 
@@ -83,9 +83,9 @@ Every run writes `status.json`. A failed run leaves the older `.tf` files in pla
 |----------|-------------|---------|
 | `TEMPLATE_BUCKET_NAME` | S3 bucket for templates | `clutter-templates-ca-central-1-<suffix>` |
 | `S3_BUCKET_NAME` | S3 bucket for output | `clutter-ca-central-1-<suffix>` |
-
-The platform Terraform names both buckets from its `aws_region` variable and a random suffix (`backend/infra/modules/s3`), and sets both variables on the Lambda.
 | `PSQL_CONNECTION_STRING` | Postgres connection string for the ownership check and the diagram row | `postgres://...` |
+
+The platform Terraform names both buckets from its `aws_region` variable and a random suffix (`backend/infra/modules/s3`), and sets all three variables on the Lambda.
 
 ---
 
@@ -107,7 +107,7 @@ The full path, with Postgres, the authorizer and a local S3, runs in the devserv
 
 ### See the generated files
 
-Locally (`npm run dev`), the editor's Terraform tab shows a diagram's files (`GET /terraform-engine/files`), and `npm run generated -- <diagram-id>` runs `terraform validate` on them. In the cloud they are at `s3://<S3_BUCKET_NAME>/<org-id>/<project-id>/<diagram-id>/terraform/`.
+Locally (`npm run dev`), the editor's **Preview Terraform** button shows a diagram's files (`GET /terraform-engine/files`), and `npm run generated -- <diagram-id>` runs `terraform validate` on them. In the cloud they are at `s3://<S3_BUCKET_NAME>/<org-id>/<project-id>/<diagram-id>/terraform/`.
 
 ---
 
@@ -132,7 +132,7 @@ resource "aws_lambda_function" "{{.ResourceName}}" {
 ### S3 Template (`backend/infra/modules/s3/uploads/aws/s3/main.tf.tmpl`)
 ```hcl
 resource "aws_s3_bucket" "{{.ResourceName}}" {
-  bucket = "{{.BucketName}}"
+  bucket = "{{.BucketName}}-${random_id.{{.ResourceName}}_suffix.hex}"
 }
 ```
 
